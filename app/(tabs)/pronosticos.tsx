@@ -965,7 +965,9 @@ export default function PronosticosScreen() {
                                 size={15}
                                 color={predictionHit ? "#62D795" : "#E99A8F"}
                               />
-                            </> : <Text style={styles.pickPending}>Pendiente</Text>}
+                            </> : <Text style={styles.pickPending} numberOfLines={2}>
+                              {pick ? pickLabel + " · Pendiente" : "Sin pronóstico · Pendiente"}
+                            </Text>}
                           </View>
                         </View>;
                       })}
