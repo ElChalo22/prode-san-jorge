@@ -505,7 +505,7 @@ export default function PronosticosScreen() {
 
   if (!gameId) {
     const availableProdes = availableGames
-      .filter((availableGame) => availableGame.status === "open")
+      .filter((availableGame) => availableGame.status === "open" || availableGame.status === "closed")
       .map(toHomeProdeCard);
 
     return (
@@ -518,7 +518,7 @@ export default function PronosticosScreen() {
             <View style={styles.headerContent}>
               <Text style={styles.fecha}>PRONÓSTICOS</Text>
               <Text style={styles.title}>Elegí un prode</Text>
-              <Text style={styles.subtitle}>Seleccioná una fecha abierta para ver sus partidos y pronósticos.</Text>
+              <Text style={styles.subtitle}>Seleccioná una fecha abierta para jugar o una cerrada para consultar sus pronósticos.</Text>
             </View>
           </View>
 
@@ -544,8 +544,8 @@ export default function PronosticosScreen() {
 
           {!availableGamesLoading && !availableGamesError && availableProdes.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No hay prodes abiertos</Text>
-              <Text style={styles.emptyText}>Cuando haya una fecha disponible, va a aparecer acá.</Text>
+              <Text style={styles.emptyTitle}>No hay prodes disponibles</Text>
+              <Text style={styles.emptyText}>Cuando haya una fecha abierta o cerrada para consultar, va a aparecer acá.</Text>
             </View>
           ) : null}
 
