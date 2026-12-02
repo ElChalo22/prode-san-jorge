@@ -947,8 +947,7 @@ export default function PronosticosScreen() {
                   )}
                 </View>;
               })}
-            </>
-          ) : null}
+            </>}
         </View>
 
         {partidos.length > 0 && (
