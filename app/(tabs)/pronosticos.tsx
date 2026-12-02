@@ -18,12 +18,15 @@ import {
 import MatchCard, {
   Prediction,
 } from "../../components/predictions/MatchCard";
+import ProdeCard from "../../components/home/ProdeCard";
 
 import type { PredictionValue } from "../../database/types";
 
 import { supabase } from "../../lib/supabase";
 import { useAppAppearance } from "../../lib/appearance";
 import { useStaffRole } from "../../lib/useStaffRole";
+import { useProdeStore } from "../../store/prodeStore";
+import { toHomeProdeCard } from "../../utils/homeProdeCard";
 import {
   subscribeToLiveMatches,
   usePredictionStore,
@@ -48,6 +51,12 @@ export default function PronosticosScreen() {
     : params.gameId;
 
   const game = usePredictionStore((state) => state.game);
+  const availableGames = useProdeStore((state) => state.games);
+  const availableGamesLoading = useProdeStore(
+    (state) => state.loading || state.refreshing,
+  );
+  const availableGamesError = useProdeStore((state) => state.error);
+  const refreshAvailableGames = useProdeStore((state) => state.refreshGames);
   const loading = usePredictionStore((state) => state.loading);
   const saving = usePredictionStore((state) => state.saving);
   const error = usePredictionStore((state) => state.error);
@@ -163,7 +172,10 @@ export default function PronosticosScreen() {
     return () => clearInterval(interval);
   }, [paymentInfo?.deadline, paymentInfo?.status]);
   useFocusEffect(useCallback(() => {
-    if (!gameId) return;
+    if (!gameId) {
+      void refreshAvailableGames();
+      return;
+    }
     void loadPayment(gameId);
     void loadCommunity(gameId);
     void supabase.auth.getUser().then(async ({ data: { user } }) => {
@@ -183,7 +195,7 @@ export default function PronosticosScreen() {
       if (active) setApprovalNotice(data?.message ?? null);
     });
     return () => { active = false; clearInterval(refreshPlayers); };
-  }, [gameId, game?.game_type, loadCommunity, loadPayment]));
+  }, [gameId, game?.game_type, loadCommunity, loadPayment, refreshAvailableGames]));
 
 
 
@@ -492,24 +504,64 @@ export default function PronosticosScreen() {
   };
 
   if (!gameId) {
+    const availableProdes = availableGames
+      .filter((availableGame) => availableGame.status === "open")
+      .map(toHomeProdeCard);
+
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.feedback}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={42}
-            color="#C62828"
-          />
+        <ScrollView
+          contentContainerStyle={styles.container}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.header}>
+            <View style={styles.headerContent}>
+              <Text style={styles.fecha}>PRONÓSTICOS</Text>
+              <Text style={styles.title}>Elegí un prode</Text>
+              <Text style={styles.subtitle}>Seleccioná una fecha abierta para ver sus partidos y pronósticos.</Text>
+            </View>
+          </View>
 
-          <Text style={styles.errorTitle}>
-            No se seleccionó ningún prode
-          </Text>
+          {availableGamesLoading && availableProdes.length === 0 ? (
+            <View style={styles.feedback}>
+              <ActivityIndicator size="large" color={isDark ? "#62D795" : "#18A558"} />
+              <Text style={styles.feedbackText}>Cargando prodes...</Text>
+            </View>
+          ) : null}
 
-          <Text style={styles.feedbackText}>
-            Ingresá desde el botón de un prode disponible en el
-            inicio.
-          </Text>
-        </View>
+          {availableGamesError ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>No pudimos cargar los prodes</Text>
+              <Text style={styles.emptyText}>{availableGamesError}</Text>
+              <Pressable
+                onPress={() => void refreshAvailableGames()}
+                style={({ pressed }) => [styles.retryButton, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.retryButtonText}>Intentar nuevamente</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {!availableGamesLoading && !availableGamesError && availableProdes.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>No hay prodes abiertos</Text>
+              <Text style={styles.emptyText}>Cuando haya una fecha disponible, va a aparecer acá.</Text>
+            </View>
+          ) : null}
+
+          {availableProdes.map((homeGame) => (
+            <ProdeCard
+              key={homeGame.id}
+              game={homeGame}
+              onPress={() =>
+                router.push({
+                  pathname: "/pronosticos",
+                  params: { gameId: homeGame.id },
+                })
+              }
+            />
+          ))}
+        </ScrollView>
       </SafeAreaView>
     );
   }
