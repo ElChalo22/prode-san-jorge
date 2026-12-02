@@ -59,13 +59,13 @@ function normalizeProdeGame(game: any): ProdeGameWithDetails {
   };
 }
 
-export async function getOpenProdeGames(): Promise<
+export async function getAvailableProdeGames(): Promise<
   ProdeGameWithDetails[]
 > {
   const { data, error } = await supabase
     .from("prode_games")
     .select(PRODE_GAME_DETAILS_SELECT)
-    .eq("status", "open")
+    .in("status", ["open", "closed"])
     .order("closes_at", { ascending: true });
 
   if (error) {
