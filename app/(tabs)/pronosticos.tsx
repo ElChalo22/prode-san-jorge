@@ -69,6 +69,7 @@ export default function PronosticosScreen() {
   const [paymentInfo, setPaymentInfo] = useState<{
     participationId: string; status: string; deadline: string | null; amount: number;
   } | null>(null);
+  const [hasConfirmedParticipation, setHasConfirmedParticipation] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [confirmedPlayers, setConfirmedPlayers] = useState<{ participation_id: string; user_id: string;
@@ -82,7 +83,7 @@ export default function PronosticosScreen() {
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
   const [summary, setSummary] = useState({ players: 0, jackpot: 0 });
   const locked = paymentInfo?.status === "confirmed";
-  const canViewCommunity = role === "admin" || role === "superadmin" || locked;
+  const canViewCommunity = role === "admin" || role === "superadmin" || hasConfirmedParticipation;
 
   const loadCommunity = useCallback(async (selectedGameId: string) => {
     const [picksResult, playersResult, summaryResult, authResult] = await Promise.all([
@@ -105,11 +106,43 @@ export default function PronosticosScreen() {
 
   const loadPayment = useCallback(async (selectedGameId: string) => {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { setPaymentInfo(null); return; }
-    const { data: participation } = await supabase.from("participations")
-      .select("id,status,payment_deadline").eq("prode_game_id", selectedGameId)
-      .eq("user_id", user.id).maybeSingle();
-    if (!participation) { setPaymentInfo(null); return; }
+    if (!user) {
+      setPaymentInfo(null);
+      setHasConfirmedParticipation(false);
+      return;
+    }
+
+    const { data: participations, error: participationError } = await supabase
+      .from("participations")
+      .select("id,status,payment_deadline,created_at")
+      .eq("prode_game_id", selectedGameId)
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false });
+
+    if (participationError) {
+      console.error("Error cargando las participaciones:", participationError);
+      setPaymentInfo(null);
+      setHasConfirmedParticipation(false);
+      return;
+    }
+
+    const entries = participations ?? [];
+    const confirmedParticipation = entries.find((item) => item.status === "confirmed");
+    setHasConfirmedParticipation(Boolean(confirmedParticipation));
+
+    // Keep payment actions on the newest active entry, and use a confirmed
+    // entry as the fallback so multi-entry players retain community access.
+    const participation =
+      entries.find((item) => item.status === "pending_payment") ??
+      entries.find((item) => item.status === "payment_under_review") ??
+      confirmedParticipation ??
+      entries[0];
+
+    if (!participation) {
+      setPaymentInfo(null);
+      return;
+    }
+
     const { data: payment } = await supabase.from("payments")
       .select("amount").eq("participation_id", participation.id).maybeSingle();
     setPaymentInfo(payment ? { participationId: participation.id, status: participation.status,
