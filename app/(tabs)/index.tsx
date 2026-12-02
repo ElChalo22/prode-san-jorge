@@ -90,7 +90,8 @@ export default function HomeScreen() {
     void loadHomeData();
   }, [refreshGames, loadHomeData]));
 
-  const homeGames = games.map(toHomeProdeCard);
+  const openGames = games.filter((game) => game.status === "open");
+  const homeGames = openGames.map(toHomeProdeCard);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
@@ -104,7 +105,7 @@ export default function HomeScreen() {
           />
         }
       >
-        <HomeHeader username={username} unreadCount={unreadCount} openGames={games.length}
+        <HomeHeader username={username} unreadCount={unreadCount} openGames={openGames.length}
           onNotifications={() => router.push("/notifications")}
           onSettings={() => router.push("/(tabs)/configuracion")}
           onAdmin={staff ? () => router.push("/administracion") : undefined} />
