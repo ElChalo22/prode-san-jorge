@@ -96,7 +96,33 @@ export default function PronosticosScreen() {
 
   const loadCommunity = useCallback(async (selectedGameId: string) => {
     const [picksResult, playersResult, summaryResult, authResult] = await Promise.all([
-      supabase.rpc("game_confirmed_picks", { target_game_id: selectedGameId }),
+      (async () => {
+        const pageSize = 1000;
+        const allPicks: {
+          participation_id: string;
+          username: string;
+          match_id: string;
+          prediction: string;
+          secondary_prediction: string | null;
+        }[] = [];
+
+        for (let offset = 0; ; offset += pageSize) {
+          const result = await supabase
+            .rpc("game_confirmed_picks", { target_game_id: selectedGameId })
+            .range(offset, offset + pageSize - 1);
+
+          if (result.error) {
+            return { data: null, error: result.error };
+          }
+
+          const page = result.data ?? [];
+          allPicks.push(...page);
+
+          if (page.length < pageSize) {
+            return { data: allPicks, error: null };
+          }
+        }
+      })(),
       supabase.rpc("game_confirmed_players", { target_game_id: selectedGameId }),
       supabase.rpc("game_public_summary", { target_game_id: selectedGameId }),
       supabase.auth.getUser(),
