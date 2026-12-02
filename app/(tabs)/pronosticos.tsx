@@ -839,24 +839,34 @@ export default function PronosticosScreen() {
           {!canViewCommunity ? <Text style={styles.progressMessage}>Podrás ver a los jugadores y sus pronósticos cuando aprueben tu participación.</Text> :
             confirmedPlayers.length === 0 ? <Text style={styles.progressMessage}>Todavía no hay jugadores confirmados.</Text> :
             [...confirmedPlayers].sort((a, b) => {
+              const scoreOrder = (b.hits ?? 0) - (a.hits ?? 0);
+              if (scoreOrder !== 0) return scoreOrder;
               if (a.user_id === viewerId) return -1;
               if (b.user_id === viewerId) return 1;
               if (a.is_friend !== b.is_friend) return a.is_friend ? -1 : 1;
               return a.username.localeCompare(b.username, "es", { sensitivity: "base" });
-            }).map((player) => <View key={player.participation_id} style={styles.playerPicks}>
-              <Pressable onPress={() => setSelectedPlayer((current) => current === player.participation_id ? null : player.participation_id)}
-                style={styles.playerButton}>
-                <Text style={styles.playerName}>{player.user_id === viewerId ? `@${player.username} · Vos` : `${player.is_friend ? "★ " : ""}@${player.username}`}</Text>
-                <Text style={styles.playerScore}>{player.hits}/{player.total_matches}</Text>
-                <Ionicons name={selectedPlayer === player.participation_id ? "chevron-up" : "chevron-down"} size={17} color={isDark ? "#A3A3A3" : "#777777"} />
-              </Pressable>
-              {selectedPlayer === player.participation_id && partidos.map((match) => {
-                const pick = confirmedPicks.find((item) => item.participation_id === player.participation_id && item.match_id === match.id);
-                return <Text key={match.id} style={styles.pickLine}>
-                  {match.home_team.name} – {match.away_team.name}: {pick ? `${pick.prediction}${pick.secondary_prediction ?? ""}` : "—"}
-                </Text>;
-              })}
-            </View>)}
+            }).map((player) => {
+              const scorePercent = player.total_matches > 0
+                ? Math.min(100, Math.max(0, ((player.hits ?? 0) / player.total_matches) * 100))
+                : 0;
+              return <View key={player.participation_id} style={styles.playerPicks}>
+                <Pressable onPress={() => setSelectedPlayer((current) => current === player.participation_id ? null : player.participation_id)}
+                  style={styles.playerButton}>
+                  <Text style={styles.playerName}>{player.user_id === viewerId ? `@${player.username} · Vos` : `${player.is_friend ? "★ " : ""}@${player.username}`}</Text>
+                  <Text style={styles.playerScore}>{player.hits ?? 0}/{player.total_matches}</Text>
+                  <Ionicons name={selectedPlayer === player.participation_id ? "chevron-up" : "chevron-down"} size={17} color={isDark ? "#A3A3A3" : "#777777"} />
+                </Pressable>
+                <View style={styles.playerScoreTrack}>
+                  <View style={[styles.playerScoreFill, { width: `${scorePercent}%` }]} />
+                </View>
+                {selectedPlayer === player.participation_id && partidos.map((match) => {
+                  const pick = confirmedPicks.find((item) => item.participation_id === player.participation_id && item.match_id === match.id);
+                  return <Text key={match.id} style={styles.pickLine}>
+                    {match.home_team.name} – {match.away_team.name}: {pick ? `${pick.prediction}${pick.secondary_prediction ?? ""}` : "—"}
+                  </Text>;
+                })}
+              </View>;
+            })}
         </View>
 
         {partidos.length > 0 && (
@@ -938,7 +948,9 @@ const makeStyles = (dark: boolean) => StyleSheet.create({
   paymentTimer: { fontSize: 18, fontWeight: "900", color: dark ? "#FFC857" : "#A55B00", marginTop: 4 },
   playerButton: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 8 },
   playerScore: { fontWeight: "800", marginLeft: "auto", marginRight: 10, color: dark ? "#62D795" : "#16874A" },
-  playerPicks: { borderTopWidth: 1, borderTopColor: "#EEEEEE", marginTop: 12, paddingTop: 10 },
+  playerScoreTrack: { height: 6, borderRadius: 99, backgroundColor: dark ? "#26332B" : "#E5E5E5", overflow: "hidden", marginBottom: 7 },
+  playerScoreFill: { height: "100%", borderRadius: 99, backgroundColor: dark ? "#62D795" : "#18A558" },
+  playerPicks: { borderTopWidth: 1, borderTopColor: dark ? "#2B2B2B" : "#EEEEEE", marginTop: 12, paddingTop: 10 },
   playerName: { fontSize: 14, fontWeight: "800", color: (dark ? "#FFFFFF" : "#111111"), marginBottom: 5 },
   pickLine: { fontSize: 11, color: "#555555", lineHeight: 19 },
   safeArea: {
