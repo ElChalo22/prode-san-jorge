@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { ProdeGameWithDetails } from "../services/prodeGames";
-import { getOpenProdeGames } from "../services/prodeGames";
+import { getAvailableProdeGames } from "../services/prodeGames";
 
 interface ProdeStore {
   games: ProdeGameWithDetails[];
@@ -35,7 +35,7 @@ export const useProdeStore = create<ProdeStore>((set, get) => ({
         error: null,
       });
 
-      const games = await getOpenProdeGames();
+      const games = await getAvailableProdeGames();
 
       set({
         games,
@@ -61,7 +61,7 @@ export const useProdeStore = create<ProdeStore>((set, get) => ({
         error: null,
       });
 
-      const games = await getOpenProdeGames();
+      const games = await getAvailableProdeGames();
 
       set({
         games,
