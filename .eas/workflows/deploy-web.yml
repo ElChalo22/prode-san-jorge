@@ -1,0 +1,8 @@
+name: Deploy web to production
+
+jobs:
+  deploy_web:
+    name: Deploy web (production)
+    type: deploy
+    params:
+      prod: true
