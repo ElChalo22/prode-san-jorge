@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAppAppearance } from "../../lib/appearance";
 import { darkColors, lightColors } from "../../theme/colors";
 
-export type AdminSection = "resumen" | "pagos" | "prodes" | "argentina" | "express" | "solicitudes" | "cuentas" | "presenciales" | "automaticos" | "equipo" | "usuarios";
+export type AdminSection = "resumen" | "pagos" | "prodes" | "argentina" | "express" | "solicitudes" | "cuentas" | "presenciales" | "automaticos" | "equipo" | "correos" | "usuarios";
 type MenuItem = { id: AdminSection; label: string; description: string; icon: keyof typeof Ionicons.glyphMap };
 const groups: { title: string; items: MenuItem[] }[] = [
   { title: "EL JUEGO", items: [
@@ -23,6 +23,7 @@ const groups: { title: string; items: MenuItem[] }[] = [
     { id: "cuentas", label: "Cuentas de cobro", description: "Datos para transferencias", icon: "wallet-outline" },
   ] },
   { title: "TU EQUIPO", items: [
+    { id: "correos", label: "Correos", description: "Avisos y premios por mail", icon: "mail-outline" },
     { id: "equipo", label: "Administradores", description: "Personas y permisos", icon: "shield-checkmark-outline" },
   ] },
 ];
@@ -46,7 +47,10 @@ export default function AdminNavigation(props: Props) {
         <View style={styles.role}><Ionicons name="shield-checkmark" size={13} color="#FFE083" />
           <Text style={styles.roleText}>{props.superadmin ? "SUPERADMIN" : "ADMIN"}</Text></View>
       </View>
-      <Text style={styles.heroTitle}>Administración</Text>
+      <View style={{ gap: 7 }}>
+        <Text style={styles.heroTitle}>La cancha está{String.fromCharCode(10)}en tus manos.</Text>
+        <Text style={styles.heroSubtitle}>Organizá las fechas. Acompañá a los jugadores.</Text>
+      </View>
       <View style={styles.metrics}>
         <View style={styles.metric}><Text style={styles.metricNumber}>{props.loading ? "—" : props.openGames}</Text>
           <Text style={styles.metricLabel}>Prodes abiertos</Text></View>
@@ -102,6 +106,7 @@ const styles = StyleSheet.create({
   role: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 7, paddingHorizontal: 10, borderRadius: 20, backgroundColor: "#FFFFFF12", borderWidth: 1, borderColor: "#FFE08340" },
   roleText: { color: "#FFE083", fontSize: 10, fontWeight: "800", letterSpacing: 1 },
   heroTitle: { color: "#FFFFFF", fontSize: 30, lineHeight: 35, fontWeight: "900" },
+  heroSubtitle: { color: "#C6E1D1", fontSize: 13, lineHeight: 20, maxWidth: 290 },
   metrics: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: "#FFFFFF22", paddingTop: 18 },
   metric: { flex: 1, gap: 3 }, metricNumber: { color: "#FFFFFF", fontSize: 29, fontWeight: "900" },
   metricLabel: { color: "#C6E1D1", fontSize: 12 }, divider: { height: 36, width: 1, backgroundColor: "#FFFFFF22", marginRight: 22 },

@@ -66,6 +66,7 @@ export async function getAvailableProdeGames(): Promise<
     .from("prode_games")
     .select(PRODE_GAME_DETAILS_SELECT)
     .in("status", ["open", "closed"])
+    .is("archived_at", null)
     .order("closes_at", { ascending: true });
 
   if (error) {
