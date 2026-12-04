@@ -66,6 +66,7 @@ export async function getAvailableProdeGames(): Promise<
     .from("prode_games")
     .select(PRODE_GAME_DETAILS_SELECT)
     .in("status", ["open", "closed"])
+    .is("archived_at", null)
     .order("closes_at", { ascending: true });
 
   if (error) {
@@ -86,6 +87,12 @@ export async function getAvailableProdeGames(): Promise<
     games[index].jackpotAmount = Number(summary.data?.[0]?.jackpot ?? 0);
   });
   return games;
+}
+
+export async function getOpenProdeGames(): Promise<ProdeGameWithDetails[]> {
+  return (await getAvailableProdeGames()).filter(
+    (game) => game.status === "open" && Date.parse(game.closes_at) > Date.now(),
+  );
 }
 
 export async function getProdeGameById(

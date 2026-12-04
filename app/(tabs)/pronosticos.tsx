@@ -3,7 +3,7 @@ import * as Clipboard from "expo-clipboard";
 import { decode } from "base64-arraybuffer";
 import * as ImagePicker from "expo-image-picker";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -83,10 +83,17 @@ export default function PronosticosScreen() {
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [confirmedPlayers, setConfirmedPlayers] = useState<{ participation_id: string; user_id: string;
     username: string; hits: number; total_matches: number; is_friend: boolean }[]>([]);
+  const [visiblePlayerCount, setVisiblePlayerCount] = useState(50);
+  const communityRequest = useRef<{ gameId: string } | null>(null);
+  const [communityGameId, setCommunityGameId] = useState<string | null>(null);
   const [selectedPlayer, setSelectedPlayer] = useState<string | null>(null);
   const [viewerId, setViewerId] = useState<string | null>(null);
-  const [confirmedPicks, setConfirmedPicks] = useState<{ participation_id: string; username: string; match_id: string;
-    prediction: string; secondary_prediction: string | null }[]>([]);
+  const [playerPicks, setPlayerPicks] = useState<{
+    gameId: string;
+    participationId: string;
+    picks: Map<string, { prediction: string; secondary_prediction: string | null }>;
+    error: boolean;
+  } | null>(null);
   const [freeEntry, setFreeEntry] = useState(false);
   const [redeeming, setRedeeming] = useState(false);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
@@ -95,49 +102,93 @@ export default function PronosticosScreen() {
   const canViewCommunity = role === "admin" || role === "superadmin" || hasConfirmedParticipation;
 
   const loadCommunity = useCallback(async (selectedGameId: string) => {
-    const [picksResult, playersResult, summaryResult, authResult] = await Promise.all([
-      (async () => {
-        const pageSize = 1000;
-        const allPicks: {
-          participation_id: string;
-          username: string;
-          match_id: string;
-          prediction: string;
-          secondary_prediction: string | null;
-        }[] = [];
-
-        for (let offset = 0; ; offset += pageSize) {
-          const result = await supabase
-            .rpc("game_confirmed_picks", { target_game_id: selectedGameId })
-            .range(offset, offset + pageSize - 1);
-
-          if (result.error) {
-            return { data: null, error: result.error };
+    if (communityRequest.current?.gameId === selectedGameId) return;
+    const request = { gameId: selectedGameId };
+    communityRequest.current = request;
+    try {
+      const [playersResult, summaryResult, authResult] = await Promise.all([
+        (async () => {
+          const pageSize = 500;
+          const players: typeof confirmedPlayers = [];
+          for (let offset = 0; ; offset += pageSize) {
+            const { data, error } = await supabase
+              .rpc("game_confirmed_players", { target_game_id: selectedGameId })
+              .order("participation_id")
+              .range(offset, offset + pageSize - 1);
+            if (error) return { data: null, error };
+            const page = data ?? [];
+            players.push(...page);
+            if (page.length < pageSize) return { data: players, error: null };
           }
-
-          const page = result.data ?? [];
-          allPicks.push(...page);
-
-          if (page.length < pageSize) {
-            return { data: allPicks, error: null };
-          }
-        }
-      })(),
-      supabase.rpc("game_confirmed_players", { target_game_id: selectedGameId }),
-      supabase.rpc("game_public_summary", { target_game_id: selectedGameId }),
-      supabase.auth.getUser(),
-    ]);
-    if (picksResult.error || playersResult.error || summaryResult.error) {
-      console.error("Error cargando el pozo o pronósticos confirmados:", picksResult.error ?? playersResult.error ?? summaryResult.error);
-      return;
+        })(),
+        supabase.rpc("game_public_summary", { target_game_id: selectedGameId }),
+        supabase.auth.getUser(),
+      ]);
+      if (communityRequest.current !== request) return;
+      setCommunityGameId(selectedGameId);
+      if (playersResult.error || summaryResult.error) {
+        console.error("Error cargando el pozo o los jugadores:", playersResult.error ?? summaryResult.error);
+      }
+      if (playersResult.data) setConfirmedPlayers(playersResult.data);
+      setViewerId(authResult.data.user?.id ?? null);
+      if (!summaryResult.error) setSummary({ players: Number(summaryResult.data?.[0]?.players ?? 0),
+        jackpot: Number(summaryResult.data?.[0]?.jackpot ?? 0) });
+    } finally {
+      if (communityRequest.current === request) communityRequest.current = null;
     }
-    setConfirmedPicks(picksResult.data ?? []);
-    setConfirmedPlayers(playersResult.data ?? []);
-    setViewerId(authResult.data.user?.id ?? null);
-    setSummary({ players: Number(summaryResult.data?.[0]?.players ?? 0),
-      jackpot: Number(summaryResult.data?.[0]?.jackpot ?? 0) });
   }, []);
 
+
+  useEffect(() => {
+    if (!gameId || !selectedPlayer || !canViewCommunity) return;
+
+    let active = true;
+    void (async () => {
+      const { data, error } = await supabase
+        .rpc("game_confirmed_picks", { target_game_id: gameId })
+        .eq("participation_id", selectedPlayer)
+        .select("match_id,prediction,secondary_prediction");
+      if (!active) return;
+      setPlayerPicks({
+        gameId,
+        participationId: selectedPlayer,
+        picks: new Map((Array.isArray(data) ? data : []).map((pick) => [pick.match_id, pick])),
+        error: Boolean(error),
+      });
+    })();
+    return () => { active = false; };
+  }, [canViewCommunity, gameId, selectedPlayer]);
+
+  const rankedPlayers = useMemo(() => {
+    if (communityGameId !== gameId) return [];
+    const entriesByPlayer = new Map<string, number>();
+    let previousHits: number | null = null;
+    let position = 0;
+
+    return [...confirmedPlayers].sort((a, b) =>
+      (b.hits ?? 0) - (a.hits ?? 0) ||
+      Number(b.user_id === viewerId) - Number(a.user_id === viewerId) ||
+      Number(b.is_friend) - Number(a.is_friend) ||
+      a.username.localeCompare(b.username, "es", { sensitivity: "base" })
+    ).map((player, index) => {
+      const hits = player.hits ?? 0;
+      if (hits !== previousHits) {
+        position = index + 1;
+        previousHits = hits;
+      }
+      const entryNumber = (entriesByPlayer.get(player.user_id) ?? 0) + 1;
+      entriesByPlayer.set(player.user_id, entryNumber);
+      return { player, position, entryNumber };
+    });
+  }, [communityGameId, confirmedPlayers, gameId, viewerId]);
+
+  useEffect(() => {
+    setVisiblePlayerCount(50);
+    setSelectedPlayer(null);
+  }, [gameId]);
+
+  const selectedPicks = playerPicks?.gameId === gameId &&
+    playerPicks?.participationId === selectedPlayer ? playerPicks : null;
 
   const loadPayment = useCallback(async (selectedGameId: string) => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -861,39 +912,29 @@ export default function PronosticosScreen() {
         </View>
 
         <View style={styles.progressCard}>
-          <Text style={styles.progressTitle}>{role ? "Jugadores y pronósticos" : `Jugadores confirmados (${summary.players})`}{role ? ` (${confirmedPlayers.length})` : ""}</Text>
+          <Text style={styles.progressTitle}>{role ? "Jugadores y pronósticos" : `Jugadores confirmados (${summary.players})`}{role ? ` (${rankedPlayers.length})` : ""}</Text>
           {!canViewCommunity ? <Text style={styles.progressMessage}>Podrás ver a los jugadores y sus pronósticos cuando aprueben tu participación.</Text> :
-            confirmedPlayers.length === 0 ? <Text style={styles.progressMessage}>Todavía no hay jugadores confirmados.</Text> :
+            rankedPlayers.length === 0 ? <Text style={styles.progressMessage}>Todavía no hay jugadores confirmados.</Text> :
             <>
               <View style={styles.leaderTableHeader}>
                 <Text style={styles.leaderColumnLabel}>POS. / JUGADA</Text>
                 <Text style={[styles.leaderColumnLabel, styles.leaderScoreLabel]}>ACIERTOS</Text>
               </View>
-              {[...confirmedPlayers].sort((a, b) => {
-                const scoreOrder = (b.hits ?? 0) - (a.hits ?? 0);
-                if (scoreOrder !== 0) return scoreOrder;
-                if (a.user_id === viewerId) return -1;
-                if (b.user_id === viewerId) return 1;
-                if (a.is_friend !== b.is_friend) return a.is_friend ? -1 : 1;
-                return a.username.localeCompare(b.username, "es", { sensitivity: "base" });
-              }).map((player, index, sortedPlayers) => {
+              {rankedPlayers.slice(0, visiblePlayerCount).map(({ player, position, entryNumber }) => {
                 const scorePercent = player.total_matches > 0
                   ? Math.min(100, Math.max(0, ((player.hits ?? 0) / player.total_matches) * 100))
                   : 0;
-                const position = sortedPlayers.filter((candidate) =>
-                  (candidate.hits ?? 0) > (player.hits ?? 0),
-                ).length + 1;
-                const entryNumber = sortedPlayers.slice(0, index).filter((candidate) =>
-                  candidate.user_id === player.user_id,
-                ).length + 1;
                 const isCurrentPlayer = player.user_id === viewerId;
 
                 return <View key={player.participation_id} style={styles.playerCard}>
                   <Pressable
-                    onPress={() => setSelectedPlayer((current) => current === player.participation_id ? null : player.participation_id)}
+                    onPress={() => {
+                      setPlayerPicks(null);
+                      setSelectedPlayer((current) => current === player.participation_id ? null : player.participation_id);
+                    }}
                     style={styles.playerHeader}
                   >
-                    <View pointerEvents="none" style={[styles.playerScoreFill, { width: String(scorePercent) + "%" }]} />
+                    <View pointerEvents="none" style={[styles.playerScoreFill, { width: `${scorePercent}%` }]} />
                     <View style={styles.playerIdentity}>
                       <Text style={styles.playerRank}>{position}</Text>
                       <View style={styles.playerTextBlock}>
@@ -923,10 +964,10 @@ export default function PronosticosScreen() {
 
                   {selectedPlayer === player.participation_id && (
                     <View style={styles.playerPicks}>
-                      {partidos.map((match) => {
-                        const pick = confirmedPicks.find((item) =>
-                          item.participation_id === player.participation_id && item.match_id === match.id,
-                        );
+                      {!selectedPicks ? <ActivityIndicator /> : selectedPicks.error ? (
+                        <Text style={styles.progressMessage}>No pudimos cargar esta jugada. Cerrala y volvé a abrirla para reintentar.</Text>
+                      ) : partidos.map((match) => {
+                        const pick = selectedPicks.picks.get(match.id);
                         const outcomes = [pick?.prediction, pick?.secondary_prediction].filter(
                           (outcome): outcome is string => Boolean(outcome),
                         );
@@ -971,6 +1012,11 @@ export default function PronosticosScreen() {
                           </View>
                         </View>;
                       })}
+              {rankedPlayers.length > visiblePlayerCount && (
+                <Pressable accessibilityRole="button" onPress={() => setVisiblePlayerCount((count) => count + 50)}>
+                  <Text style={styles.progressMessage}>Ver más jugadas ({rankedPlayers.length - visiblePlayerCount})</Text>
+                </Pressable>
+              )}
                     </View>
                   )}
                 </View>;

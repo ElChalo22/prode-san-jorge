@@ -1,3 +1,7 @@
+import AdminNavigation, { type AdminSection } from "../../components/admin/AdminNavigation";
+import SponsoredEntriesPanel from "../../components/admin/SponsoredEntriesPanel";
+import RegisteredUsersPanel from "../../components/admin/RegisteredUsersPanel";
+import EmailAutomationPanel from "../../components/admin/EmailAutomationPanel";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
@@ -7,22 +11,35 @@ import { useStaffRole } from "../../lib/useStaffRole";
 import { useAppAppearance } from "../../lib/appearance";
 import { darkColors, lightColors } from "../../theme/colors";
 
+type DoubleLimitGame = { id: string; name: string; status: string; game_type: string; archived_at: string | null; double_chance_limit: number };
+
+function parseDoubleLimit(value: string) {
+  const limit = Number(value.trim());
+  return /^[0-9]+$/.test(value.trim()) && Number.isSafeInteger(limit) && limit <= 2147483647 ? limit : null;
+}
+
+type MinorProfile = { username: string | null; full_name: string | null; birth_date: string | null };
+type MinorRegistration = { user_id: string; created_at: string; profiles: MinorProfile | MinorProfile[] | null };
 type IdentityRequest = { id: string; user_id: string; file_path: string; created_at: string };
 type Feedback = { id: string; user_id: string; kind: string; message: string; file_paths: string[]; created_at: string };
 type RewardClaim = { id: string; user_id: string; amount: number; created_at: string; milestone: number; reward_type: "cash" | "jacket"; team: { name: string } | null };
 type TransferAccount = { id: string; label: string; alias: string | null; cbu: string | null; holder: string | null; active: boolean };
+type PaymentPlayer = { username: string | null };
+type PaymentParticipation = { entry_number: number; user_id: string; prode_games: { name: string } | { name: string }[] | null;
+  profiles: PaymentPlayer | PaymentPlayer[] | null };
 type Payment = {
   id: string;
   amount: number;
   currency: string;
   status: string;
-  participations: { user_id: string; prode_games: { name: string }[] }[];
+  participations: PaymentParticipation | PaymentParticipation[] | null;
 };
 type CatalogMatch = { id: string; competition_id: string; competition: string; round: string;
   home: string; away: string; kickoff_at: string };
 type ReviewGame = { name: string; entry_fee: number; game_type: string };
 type ReviewPayment = { status: string; amount: number; payment_receipts: { file_url: string }[] };
-type ReviewItem = { id: string; user_id: string; status: string; submitted_at: string | null;
+type ReviewItem = { entry_number: number; id: string; user_id: string; status: string; submitted_at: string | null;
+  profiles: PaymentPlayer | PaymentPlayer[] | null;
   prode_games: ReviewGame | ReviewGame[] | null; payments: ReviewPayment | ReviewPayment[] | null };
 type TeamName = { name: string };
 type ReviewMatch = { home_team: TeamName | TeamName[] | null; away_team: TeamName | TeamName[] | null };
@@ -34,6 +51,7 @@ export default function AdministracionScreen() {
   const { isDark } = useAppAppearance();
   const colors = isDark ? darkColors : lightColors;
   const { role, loading: checkingRole } = useStaffRole();
+  const [minors, setMinors] = useState<MinorRegistration[]>([]);
   const [identities, setIdentities] = useState<IdentityRequest[]>([]);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [rewardClaims, setRewardClaims] = useState<RewardClaim[]>([]);
@@ -41,7 +59,10 @@ export default function AdministracionScreen() {
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
   const [selectedReview, setSelectedReview] = useState<string | null>(null);
   const [reviewPredictions, setReviewPredictions] = useState<ReviewPrediction[]>([]);
-  const [games, setGames] = useState<{ id: string; name: string; status: string; game_type: string; entry_fee: number; house_percentage: number; transfer_account_id: string | null }[]>([]);
+  const [games, setGames] = useState<(DoubleLimitGame & { entry_fee: number; currency: string; house_percentage: number; transfer_account_id: string | null; sponsored_entry_count: number; closes_at: string })[]>([]);
+  const [doubleLimitDraft, setDoubleLimitDraft] = useState<{ gameId: string; value: string } | null>(null);
+  const [savedDoubleLimit, setSavedDoubleLimit] = useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; name: string } | null>(null);
   const [accounts, setAccounts] = useState<TransferAccount[]>([]);
   const [selectedGameId, setSelectedGameId] = useState("");
   const [selectedAccountId, setSelectedAccountId] = useState("");
@@ -55,12 +76,15 @@ export default function AdministracionScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [section, setSection] = useState<"resumen" | "pagos" | "prodes" | "argentina" | "express" | "solicitudes" | "cuentas" | "equipo">("resumen");
+  const [section, setSection] = useState<AdminSection>("resumen");
   const [catalog, setCatalog] = useState<CatalogMatch[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [kickoffDrafts, setKickoffDrafts] = useState<Record<string, string>>({});
+  const [confirmedSchedule, setConfirmedSchedule] = useState<string | null>(null);
   const [expressName, setExpressName] = useState("");
   const [expressDescription, setExpressDescription] = useState("");
   const [expressFee, setExpressFee] = useState("");
+  const [expressDoubleLimit, setExpressDoubleLimit] = useState("");
   const [argentinaFee, setArgentinaFee] = useState("");
   const [matchQuery, setMatchQuery] = useState("");
   const [loadingCatalog, setLoadingCatalog] = useState(false);
@@ -70,21 +94,22 @@ export default function AdministracionScreen() {
     setBusy(true);
     setError(null);
     try {
-      const [paymentResult, gameResult, profileResult, reviewResult, identityResult, feedbackResult, rewardResult, accountResult] = await Promise.all([
+      const [paymentResult, gameResult, profileResult, reviewResult, identityResult, feedbackResult, rewardResult, accountResult, minorResult] = await Promise.all([
         supabase.from("payments")
-          .select("id, amount, currency, status, participations(user_id, prode_games(name))")
+          .select("id, amount, currency, status, participations(entry_number,user_id, profiles!participations_user_id_fkey(username), prode_games(name))")
           .order("created_at", { ascending: false }).limit(100),
-        supabase.from("prode_games").select("id, name, status,game_type,entry_fee,house_percentage,transfer_account_id")
+        supabase.from("prode_games").select("id, name, status,game_type,entry_fee,currency,house_percentage,transfer_account_id,archived_at,double_chance_limit,sponsored_entry_count,closes_at")
           .order("created_at", { ascending: false }).limit(30),
         supabase.from("profiles").select("id, username, role")
           .order("created_at", { ascending: false }).limit(500),
         supabase.from("participations")
-          .select("id, user_id, status, submitted_at, prode_games(name,entry_fee,game_type), payments(status,amount,payment_receipts(file_url))")
+          .select("id, entry_number, user_id, status, submitted_at, profiles!participations_user_id_fkey(username), prode_games(name,entry_fee,game_type), payments(status,amount,payment_receipts(file_url))")
           .eq("status", "payment_under_review").order("submitted_at", { ascending: false }).limit(100),
         supabase.from("identity_requests").select("id,user_id,file_path,created_at").eq("status", "pending").order("created_at", { ascending: false }),
         supabase.from("user_feedback").select("id,user_id,kind,message,file_paths,created_at").eq("status", "pending").order("created_at", { ascending: false }),
-        supabase.from("reward_claims").select("id,user_id,amount,created_at,milestone,reward_type,team:teams!reward_claims_team_id_fkey(name)").eq("status", "pending").order("created_at", { ascending: false }),
+        supabase.from("reward_claims").select("id,user_id,amount,created_at,milestone,reward_type,team:teams!reward_claims_team_id_fkey(name)").eq("status", "pending").in("milestone", [155, 200]).order("created_at", { ascending: false }),
         supabase.from("transfer_accounts").select("id,label,alias,cbu,holder,active").eq("active", true).order("created_at", { ascending: false }),
+        supabase.from("minor_registration_alerts").select("user_id,created_at,profiles!minor_registration_alerts_user_id_fkey(username,full_name,birth_date)").is("reviewed_at", null).order("created_at", { ascending: false }).limit(100),
       ]);
       if (paymentResult.error) throw paymentResult.error;
       if (gameResult.error) throw gameResult.error;
@@ -94,13 +119,15 @@ export default function AdministracionScreen() {
       if (feedbackResult.error) throw feedbackResult.error;
       if (rewardResult.error) throw rewardResult.error;
       if (accountResult.error) throw accountResult.error;
+      if (minorResult.error) throw minorResult.error;
+      setMinors((minorResult.data ?? []) as unknown as MinorRegistration[]);
       setIdentities(identityResult.data ?? []);
       setFeedback(feedbackResult.data ?? []);
-      setRewardClaims((rewardResult.data ?? []) as RewardClaim[]);
-      setPayments((paymentResult.data ?? []) as Payment[]);
+      setRewardClaims((rewardResult.data ?? []).map((claim) => ({ ...claim, team: one(claim.team) })));
+      setPayments((paymentResult.data ?? []) as unknown as Payment[]);
       setGames(gameResult.data ?? []);
       setAccounts(accountResult.data ?? []);
-      const argentinaGames = (gameResult.data ?? []).filter((game) => game.game_type === "automatic" && ["draft", "open"].includes(game.status));
+      const argentinaGames = (gameResult.data ?? []).filter((game) => game.game_type === "automatic" && ["draft", "open"].includes(game.status) && !game.archived_at);
       setSelectedGameId((current) => !current || !argentinaGames.some((game) => game.id === current) ? argentinaGames[0]?.id ?? "" : current);
       setPlayers(profileResult.data ?? []);
       setReviewItems(((reviewResult.data ?? []) as unknown as ReviewItem[]).filter((item) => {
@@ -109,13 +136,21 @@ export default function AdministracionScreen() {
           && one(item.payments)?.status === "uploaded";
       }));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo cargar el panel.");
+      setError(caught && typeof caught === "object" && "message" in caught
+        ? String(caught.message) : "No se pudo cargar el panel.");
     } finally {
       setBusy(false);
     }
   }, [role]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  const archiveGame = async (id: string) => {
+    setBusy(true); setError(null);
+    const { error: archiveError } = await supabase.rpc("archive_prode_game", { target_game_id: id });
+    if (archiveError) { setError(archiveError.message); setBusy(false); }
+    else await load();
+  };
 
   const changeRole = async (id: string, nextRole: "player" | "admin") => {
     setBusy(true);
@@ -138,7 +173,34 @@ export default function AdministracionScreen() {
     setLoadingCatalog(false);
   };
 
+  const schedule = catalog.filter((match) => chosen.includes(match.id)).map((match) => {
+    const toArgentina = (timestamp: number) =>
+      new Date(timestamp - 3 * 60 * 60 * 1000).toISOString().slice(0, 16).replace("T", " ");
+    const value = kickoffDrafts[match.id] ?? toArgentina(Date.parse(match.kickoff_at));
+    const timestamp = Date.parse(value.replace(" ", "T") + ":00-03:00");
+    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value) && Number.isFinite(timestamp)
+      && toArgentina(timestamp) === value ? new Date(timestamp).toISOString() : null;
+    return { match, value, iso };
+  });
+  const scheduleKey = JSON.stringify(schedule.map(({ match, value }) => [match.id, value]));
+  const scheduleValid = schedule.length === chosen.length && schedule.length > 0
+    && schedule.every(({ iso }) => iso !== null && Date.parse(iso) > Date.now() + 5 * 60 * 1000);
+  const expectedClose = scheduleValid
+    ? new Date(Math.min(...schedule.map(({ iso }) => Date.parse(iso!))) - 5 * 60 * 1000)
+    : null;
+  const scheduleConfirmed = scheduleValid && scheduleKey === confirmedSchedule;
+
+  const selectedExpressDoubleLimit = expressDoubleLimit.trim() === "" ? Math.min(2, chosen.length) : parseDoubleLimit(expressDoubleLimit);
+  const expressDoubleLimitValid = selectedExpressDoubleLimit !== null && selectedExpressDoubleLimit <= chosen.length;
   const publishExpress = async () => {
+    if (!scheduleConfirmed) {
+      setError("Revisá y confirmá los horarios antes de publicar.");
+      return;
+    }
+    if (selectedExpressDoubleLimit === null || selectedExpressDoubleLimit > chosen.length) {
+      setError("Elegí un límite de dobles entre cero y la cantidad de partidos.");
+      return;
+    }
     const fee = Number(expressFee.replace(",", "."));
     const house = Number(expressHousePercentage.replace(",", "."));
     if (chosen.length < 1 || !expressName.trim() || !Number.isFinite(fee) || fee <= 0 || !selectedAccountId || !Number.isFinite(house) || house < 0 || house > 100) {
@@ -148,7 +210,8 @@ export default function AdministracionScreen() {
     setBusy(true);
     setError(null);
     const { data: prepared, error: prepareError } = await supabase.functions.invoke("express-catalog", {
-      body: { action: "prepare", provider_ids: chosen },
+      body: { action: "prepare", provider_ids: chosen,
+        confirmed_kickoffs: Object.fromEntries(schedule.map(({ match, iso }) => [match.id, iso])) },
     });
     if (prepareError || prepared?.error || prepared?.match_ids?.length !== chosen.length) {
       setError(prepared?.error ?? prepareError?.message ?? "No se pudieron verificar los partidos elegidos.");
@@ -158,13 +221,17 @@ export default function AdministracionScreen() {
     const { error: publishError } = await supabase.rpc("create_paid_express_with_account", {
       game_name: expressName.trim(), game_description: expressDescription.trim(),
       selected_match_ids: prepared.match_ids, fee, account_id: selectedAccountId, new_house_percentage: house,
+      new_double_limit: selectedExpressDoubleLimit,
     });
     if (publishError) setError(publishError.message);
     else {
       setChosen([]);
+      setKickoffDrafts({});
+      setConfirmedSchedule(null);
       setExpressName("");
       setExpressDescription("");
       setExpressFee("");
+      setExpressDoubleLimit("");
       setSection("prodes");
       Alert.alert("Prode Express publicado", "Ya está disponible para los jugadores.");
       await load();
@@ -218,10 +285,37 @@ export default function AdministracionScreen() {
     if (requestError) setError(requestError.message); else await load();
     setBusy(false);
   };
+  const reviewMinor = async (userId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { error } = await supabase.rpc("review_minor_registration_alert", { target_user_id: userId });
+      if (error) setError(error.message);
+      else setMinors((current) => current.filter((item) => item.user_id !== userId));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const openPrivateFile = async (bucket: string, path: string) => {
     const { data, error: linkError } = await supabase.storage.from(bucket).createSignedUrl(path, 60);
     if (linkError || !data?.signedUrl) { setError(linkError?.message ?? "No pudimos abrir el adjunto."); return; }
     await Linking.openURL(data.signedUrl);
+  };
+
+  const saveDoubleLimit = async (game: DoubleLimitGame, limit: number) => {
+    setBusy(true); setError(null); setSavedDoubleLimit(null);
+    try {
+      const { error: settingsError } = await supabase.rpc("set_prode_double_chance_limit", {
+        target_game_id: game.id, new_double_limit: limit,
+      });
+      if (settingsError) throw settingsError;
+      setGames((current) => current.map((item) => item.id === game.id ? { ...item, double_chance_limit: limit } : item));
+      setDoubleLimitDraft(null);
+      setSavedDoubleLimit(game.id);
+    } catch (caught) {
+      setError(caught && typeof caught === "object" && "message" in caught ? String(caught.message) : "No se pudo guardar el límite de dobles.");
+    } finally { setBusy(false); }
   };
 
   const saveArgentinaPayment = async () => {
@@ -294,26 +388,60 @@ export default function AdministracionScreen() {
   const visibleRounds = [...rounds.entries()].filter(([, group]) =>
     !groupQuery || `${group.name} ${group.round}`.toLocaleLowerCase("es").includes(groupQuery));
 
+  const renderDoubleLimit = (game: DoubleLimitGame) => {
+    const value = doubleLimitDraft?.gameId === game.id ? doubleLimitDraft.value : String(game.double_chance_limit);
+    const limit = parseDoubleLimit(value);
+    const editable = !game.archived_at && ["automatic", "express"].includes(game.game_type)
+      && ["draft", "open"].includes(game.status);
+    return <View style={{ gap: 8 }}>
+      <Text style={[styles.itemName, { color: colors.text.primary }]}>Partidos con doble chance por jugada</Text>
+      {editable ? <>
+        <TextInput accessibilityLabel={"Límite de dobles de " + game.name} keyboardType="number-pad" editable={!busy}
+          value={value} onChangeText={(next) => { setDoubleLimitDraft({ gameId: game.id, value: next }); setSavedDoubleLimit(null); }}
+          style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
+        <Text style={{ color: limit === null ? colors.danger : colors.text.secondary }}>
+          {limit === null ? "Ingresá un número entero desde 0." : "Usá 0 para desactivar los dobles. El máximo es la cantidad de partidos."}
+        </Text>
+        <Pressable accessibilityRole="button" disabled={busy || limit === null || limit === game.double_chance_limit}
+          onPress={() => { if (limit !== null) void saveDoubleLimit(game, limit); }}
+          style={[styles.button, { backgroundColor: colors.primary, alignSelf: "flex-start", opacity: busy || limit === null || limit === game.double_chance_limit ? 0.5 : 1 }]}>
+          <Text style={styles.buttonText}>Guardar límite de dobles</Text>
+        </Pressable>
+        {savedDoubleLimit === game.id && <Text accessibilityLiveRegion="polite" style={{ color: colors.primary }}>Límite guardado.</Text>}
+      </> : <Text style={{ color: colors.text.secondary }}>{game.double_chance_limit}</Text>}
+    </View>;
+  };
+  const selectedArgentinaGame = games.find((game) => game.id === selectedGameId && game.game_type === "automatic");
+  const canPublishExpress = !busy && chosen.length > 0 && !!expressName.trim() && !!expressFee.trim() && !!selectedAccountId && expressDoubleLimitValid && scheduleConfirmed;
+
   return <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void load()} tintColor={colors.primary} />}>
-    <View style={styles.header}>
-      <View style={[styles.headerIcon, { backgroundColor: colors.primary }]}><Ionicons name="shield-checkmark-outline" size={25} color="#FFFFFF" /></View>
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.title, { color: colors.text.primary }]}>Administración</Text>
-        <Text style={{ color: colors.text.secondary }}>Prode San Jorge · {role === "superadmin" ? "Superadmin" : "Admin"}</Text>
-      </View>
-    </View>
-    {error ? <Text style={{ color: colors.danger }}>{error}</Text> : null}
+    <AdminNavigation section={section} superadmin={role === "superadmin"}
+      loading={busy} pendingPayments={reviewItems.length}
+      pendingRequests={identities.length + feedback.length + rewardClaims.length}
+      openGames={games.filter((game) => game.status === "open" && !game.archived_at).length}
+      onSelect={(item) => { setSection(item); if (item === "express" && !catalog.length) void loadCatalog(); }} />
+    {error ? <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.danger }]}>
+      <Text style={{ color: colors.danger }}>{error}</Text>
+    </View> : null}
 
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sections}>
-      {(["resumen", "pagos", "prodes", "argentina", "express", "solicitudes", "cuentas", ...(role === "superadmin" ? ["equipo"] : [])] as typeof section[]).map((item) =>
-        <Pressable key={item} onPress={() => { setSection(item); if (item === "express" && !catalog.length) void loadCatalog(); }} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
-          style={[styles.section, { backgroundColor: section === item ? colors.primary : colors.surface, borderColor: colors.border }]}>
-          <Text style={{ color: section === item ? "#FFFFFF" : colors.text.primary, fontWeight: "700" }}>
-            {item === "resumen" ? "Resumen" : item === "pagos" ? "Revisión" : item === "prodes" ? "Prodes" : item === "argentina" ? "Liga Argentina" : item === "express" ? "Crear Express" : item === "solicitudes" ? "Solicitudes" : item === "cuentas" ? "Cuentas" : "Equipo"}
-          </Text>
-        </Pressable>)}
-    </ScrollView>
+    {section === "correos" && <EmailAutomationPanel />}
+    {section === "automaticos" && <SponsoredEntriesPanel games={games} onSaved={load} />}
+    {section === "usuarios" && <RegisteredUsersPanel />}
+    {section === "presenciales" ? <>
+      <Text style={[styles.heading, { color: colors.text.primary }]}>Jugadores presenciales</Text>
+      <Text style={{ color: colors.text.secondary }}>Cargá pronósticos en papel y pagos en efectivo. Al guardar, la jugada se aprueba automáticamente.</Text>
+      <Pressable onPress={() => router.push({ pathname: "/offline", params: { mode: "new" } })}
+        style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.itemName, { color: colors.text.primary }]}>Agregar nuevo participante →</Text>
+        <Text style={{ color: colors.text.secondary }}>Guardá el apodo una vez y cargá su pronóstico.</Text>
+      </Pressable>
+      <Pressable onPress={() => router.push({ pathname: "/offline", params: { mode: "existing" } })}
+        style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.itemName, { color: colors.text.primary }]}>Agregar pronóstico a jugador →</Text>
+        <Text style={{ color: colors.text.secondary }}>Elegí un perfil guardado para una nueva fecha.</Text>
+      </Pressable>
+    </> : null}
 
     {section === "resumen" ? <>
     <View style={styles.stats}>
@@ -326,6 +454,11 @@ export default function AdministracionScreen() {
         <Text style={{ color: colors.text.secondary }}>Prodes abiertos</Text>
       </View>
     </View>
+    {minors.length > 0 && <Pressable onPress={() => setSection("solicitudes")}
+      style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.danger }]}>
+      <Text style={{ color: colors.danger, fontWeight: "800" }}>Registros de menores de edad</Text>
+      <Text style={{ color: colors.text.secondary }}>Hay {minors.length} avisos pendientes. Ver detalles en Solicitudes.</Text>
+    </Pressable>}
     <Text style={[styles.heading, { color: colors.text.primary }]}>Para revisar</Text>
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
       <Text style={[styles.itemName, { color: colors.text.primary }]}>{reviewItems.length === 0 ? "No hay solicitudes por revisar" : `${reviewItems.length} solicitud${reviewItems.length === 1 ? "" : "es"} pendiente${reviewItems.length === 1 ? "" : "s"}`}</Text>
@@ -334,6 +467,12 @@ export default function AdministracionScreen() {
     </View>
     </> : null}
 
+    {archiveTarget && <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.danger }]}>
+      <Text style={{ color: colors.text.primary, fontWeight: "800" }}>¿Quitar {archiveTarget.name} de la página?</Text>
+      <Text style={{ color: colors.text.secondary }}>Podés quitarlo aunque esté en juego. Se bloquearán nuevas jugadas y pagos. Las jugadas, comprobantes y premios existentes se conservan para revisión y reclamos; esta acción no realiza devoluciones.</Text>
+      <Pressable disabled={busy} onPress={async () => { await archiveGame(archiveTarget.id); setArchiveTarget(null); }} style={[styles.button, { backgroundColor: colors.danger }]}><Text style={styles.buttonText}>Confirmar eliminación</Text></Pressable>
+      <Pressable disabled={busy} onPress={() => setArchiveTarget(null)}><Text style={{ color: colors.primary }}>Cancelar</Text></Pressable>
+    </View>}
     {section === "prodes" ? <>
     <Text style={[styles.heading, { color: colors.text.primary }]}>Prodes recientes</Text>
     {games.length === 0 ? <Text style={{ color: colors.text.secondary }}>No hay prodes cargados.</Text> :
@@ -341,6 +480,18 @@ export default function AdministracionScreen() {
         <Text style={[styles.itemName, { color: colors.text.primary }]}>{game.name}</Text>
         <Text style={{ color: colors.text.secondary }}>Estado: {game.status === "open" ? "Abierto" : game.status === "closed" ? "Cerrado" : game.status}</Text>
         <Text style={{ color: colors.text.secondary }}>Entrada ARS {game.entry_fee} · casa {game.house_percentage ?? 25}%</Text>
+        {renderDoubleLimit(game)}
+        {!game.archived_at && <Pressable disabled={busy} onPress={() => {
+          setSelectedGameId(game.id);
+          setArchiveTarget(game);
+        }} style={[styles.button, { backgroundColor: colors.danger, alignSelf: "flex-start" }]}><Text style={styles.buttonText}>Eliminar de la página</Text></Pressable>}
+        {game.archived_at && <Text style={{ color: colors.text.secondary }}>Guardado en el historial</Text>}
+        <Pressable
+          onPress={() => router.push({ pathname: "/(tabs)/pronosticos", params: { gameId: game.id } })}
+          style={[styles.button, { backgroundColor: colors.primary, alignSelf: "flex-start" }]}
+        >
+          <Text style={styles.buttonText}>Ver jugadas y pronósticos</Text>
+        </Pressable>
         {["closed", "finished"].includes(game.status) && <Pressable disabled={busy} onPress={() => void settleGame(game.id, game.name)} style={[styles.button, { backgroundColor: colors.primary, alignSelf: "flex-start" }]}>
           <Text style={styles.buttonText}>Calcular y avisar ganadores</Text>
         </Pressable>}
@@ -374,15 +525,16 @@ export default function AdministracionScreen() {
     </> : null}
 
     {section === "argentina" ? <>
-      <Text style={[styles.heading, { color: colors.text.primary }]}>Cobro de Liga Argentina</Text>
+      <Text style={[styles.heading, { color: colors.text.primary }]}>Configuración de Liga Argentina</Text>
       <Text style={{ color: colors.text.secondary }}>Elegí la fecha, la cuenta y el porcentaje que queda la casa. El resto del pozo se reparte entre los máximos aciertos.</Text>
-      {games.filter((game) => game.game_type === "automatic" && ["draft", "open"].includes(game.status)).map((game) =>
+      {games.filter((game) => game.game_type === "automatic" && ["draft", "open"].includes(game.status) && !game.archived_at).map((game) =>
         <Pressable key={game.id} onPress={() => { setSelectedGameId(game.id); setArgentinaFee(String(game.entry_fee || "")); setHousePercentage(String(game.house_percentage ?? 25)); setSelectedAccountId(game.transfer_account_id ?? ""); }}
           style={[styles.card, styles.playerRow, { backgroundColor: colors.surface, borderColor: selectedGameId === game.id ? colors.primary : colors.border }]}>
           <Ionicons name={selectedGameId === game.id ? "radio-button-on" : "radio-button-off"} size={21} color={colors.primary} />
           <Text style={{ color: colors.text.primary, flex: 1, fontWeight: "700" }}>{game.name}</Text>
           <Text style={{ color: colors.text.secondary }}>ARS {game.entry_fee}</Text>
         </Pressable>)}
+      {selectedArgentinaGame && <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>{renderDoubleLimit(selectedArgentinaGame)}</View>}
       <TextInput placeholder="Precio de entrada (ARS)" keyboardType="decimal-pad" placeholderTextColor={colors.text.secondary}
         value={argentinaFee} onChangeText={setArgentinaFee}
         style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
@@ -469,9 +621,42 @@ export default function AdministracionScreen() {
           </View>
         </Pressable>;
       })}
+      <Text style={[styles.itemName, { color: colors.text.primary }]}>Partidos con doble chance por jugada</Text>
+      <TextInput accessibilityLabel="Límite de dobles del Express" keyboardType="number-pad" editable={!busy}
+        value={expressDoubleLimit} onChangeText={setExpressDoubleLimit} placeholder={String(Math.min(2, chosen.length))}
+        placeholderTextColor={colors.text.secondary}
+        style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
+      <Text style={{ color: expressDoubleLimitValid ? colors.text.secondary : colors.danger }}>
+        Elegí de 0 a {chosen.length} según los partidos seleccionados. Con 0 se desactivan los dobles.
+      </Text>
       {visibleMatches.length > 80 ? <Text style={{ color: colors.text.secondary }}>Mostrando 80 partidos. Usá el buscador para encontrar otro.</Text> : null}
-      <Pressable disabled={busy || chosen.length < 1 || !expressName.trim() || !expressFee.trim() || !selectedAccountId} onPress={() => void publishExpress()}
-        style={[styles.button, { backgroundColor: colors.primary, opacity: busy || chosen.length < 1 || !expressName.trim() || !expressFee.trim() || !selectedAccountId ? 0.5 : 1, alignItems: "center", marginTop: 16 }]}>
+      {schedule.length > 0 && <View style={{ gap: 8, marginTop: 16 }}>
+        <Text style={[styles.itemName, { color: colors.text.primary }]}>Revisá los horarios en hora argentina</Text>
+        <Text style={{ color: colors.text.secondary }}>Comparalos con el fixture oficial y corregí cualquier diferencia.</Text>
+        {schedule.map(({ match, value }) => <View key={match.id}>
+          <Text style={{ color: colors.text.primary }}>{match.home} vs. {match.away}</Text>
+          <TextInput accessibilityLabel={`Horario de ${match.home} vs. ${match.away}`}
+            value={value} placeholder="AAAA-MM-DD HH:mm" maxLength={16} editable={!busy}
+            onChangeText={(next) => {
+              setKickoffDrafts((drafts) => ({ ...drafts, [match.id]: next }));
+              setConfirmedSchedule(null);
+            }}
+            style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
+        </View>)}
+        <Text style={{ color: expectedClose ? colors.text.primary : colors.danger }}>
+          {expectedClose ? `Cierre: ${expectedClose.toLocaleString("es-AR", {
+            timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+          })} (Argentina)` : "Ingresá horarios futuros con el formato AAAA-MM-DD HH:mm."}
+        </Text>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: scheduleConfirmed, disabled: !scheduleValid || busy }}
+          disabled={!scheduleValid || busy} onPress={() => setConfirmedSchedule(scheduleConfirmed ? null : scheduleKey)}
+          style={styles.playerRow}>
+          <Ionicons name={scheduleConfirmed ? "checkbox" : "square-outline"} color={colors.primary} size={23} />
+          <Text style={{ color: colors.text.primary }}>Confirmo los horarios y el cierre</Text>
+        </Pressable>
+      </View>}
+      <Pressable accessibilityRole="button" disabled={!canPublishExpress} onPress={() => void publishExpress()}
+        style={[styles.button, { backgroundColor: colors.primary, opacity: canPublishExpress ? 1 : 0.5, alignItems: "center", marginTop: 16 }]}>
         <Text style={styles.buttonText}>Publicar Prode Express</Text>
       </Pressable>
     </> : null}
@@ -480,9 +665,9 @@ export default function AdministracionScreen() {
     <Text style={[styles.heading, { color: colors.text.primary }]}>Pendientes de aprobación</Text>
     {reviewItems.length === 0 ? <Text style={{ color: colors.text.secondary }}>No hay pagos pendientes de revisión.</Text> : null}
     {reviewItems.map((item) => {
-      const player = players.find((candidate) => candidate.id === item.user_id);
+      const player = one(item.profiles) ?? players.find((candidate) => candidate.id === item.user_id);
       return <View key={item.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Text style={[styles.itemName, { color: colors.text.primary }]}>{one(item.prode_games)?.name ?? "Prode Express"} · @{player?.username ?? "jugador"}</Text>
+        <Text style={[styles.itemName, { color: colors.text.primary }]}>{one(item.prode_games)?.name ?? "Prode Express"} · @{player?.username ?? "jugador"} · Jugada {item.entry_number}</Text>
         <Text style={{ color: colors.text.secondary }}>Enviado {item.submitted_at ? new Date(item.submitted_at).toLocaleString("es-AR") : "recientemente"} · ARS {one(item.payments)?.amount}</Text>
         <Pressable onPress={() => void openReview(item.id)}><Text style={{ color: colors.primary, fontWeight: "700" }}>{selectedReview === item.id ? "Ocultar pronósticos" : "Ver pronósticos"}</Text></Pressable>
         {one(item.payments)?.payment_receipts?.[0]?.file_url ? <Pressable onPress={() => void openReceipt(one(item.payments)!.payment_receipts[0].file_url)}>
@@ -492,29 +677,42 @@ export default function AdministracionScreen() {
           {reviewPredictions.map((prediction, index) => <Text key={index} style={{ color: colors.text.primary }}>
             {one(one(prediction.matches)?.home_team ?? null)?.name ?? "Local"} vs. {one(one(prediction.matches)?.away_team ?? null)?.name ?? "Visitante"}: {prediction.prediction}{prediction.secondary_prediction ?? ""}
           </Text>)}
+        </> : null}
           <View style={styles.playerRow}>
             <Pressable disabled={busy} onPress={() => void reviewExpress(item.id, true)} style={[styles.button, { backgroundColor: colors.primary }]}><Text style={styles.buttonText}>Aprobar</Text></Pressable>
             <Pressable disabled={busy} onPress={() => void reviewExpress(item.id, false)} style={[styles.button, { backgroundColor: colors.danger }]}><Text style={styles.buttonText}>Rechazar</Text></Pressable>
           </View>
-        </> : null}
       </View>;
     })}
     <Text style={[styles.heading, { color: colors.text.primary }]}>Pagos recientes</Text>
     {payments.length === 0 ? <Text style={{ color: colors.text.secondary }}>Todavía no hay pagos registrados.</Text> :
       payments.slice(0, 20).map((payment) => {
-        const participation = payment.participations?.[0];
-        const game = participation?.prode_games;
-        const name = game?.[0]?.name;
-        const player = players.find((item) => item.id === participation?.user_id);
+        const participation = one(payment.participations);
+        const name = one(participation?.prode_games ?? null)?.name;
+        const player = one(participation?.profiles ?? null) ?? players.find((item) => item.id === participation?.user_id);
         return <View key={payment.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Text style={[styles.itemName, { color: colors.text.primary }]}>{name ?? "Prode"} · @{player?.username ?? "jugador"}</Text>
-          <Text style={{ color: colors.text.secondary }}>{payment.amount} {payment.currency} · {payment.status === "pending" ? "Pendiente" : payment.status === "approved" ? "Aprobado" : payment.status === "rejected" ? "Rechazado" : payment.status}</Text>
+          <Text style={[styles.itemName, { color: colors.text.primary }]}>{name ?? "Prode"} · @{player?.username ?? "jugador"} · Jugada {participation?.entry_number}</Text>
+          <Text style={{ color: colors.text.secondary }}>{payment.amount} {payment.currency} · {payment.status === "pending" ? "Esperando comprobante" : payment.status === "uploaded" ? "Pendiente de aprobación" : payment.status === "approved" ? "Aprobado" : payment.status === "rejected" ? "Rechazado" : payment.status}</Text>
         </View>;
       })}
-    <Text style={{ color: colors.text.secondary }}>La revisión de comprobantes para prodes pagos se incorporará en el siguiente paso.</Text>
     </> : null}
 
     {section === "solicitudes" ? <>
+      <Text style={[styles.heading, { color: colors.text.primary }]}>Registros de menores de edad</Text>
+      <Text style={{ color: colors.text.secondary }}>Avisos pendientes de personas que eran menores de 18 años al registrarse.</Text>
+      {minors.length === 0 && <Text style={{ color: colors.text.secondary }}>No hay avisos de menores pendientes.</Text>}
+      {minors.map((item) => {
+        const person = one(item.profiles);
+        return <View key={item.user_id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.danger }]}>
+          <Text style={{ color: colors.text.primary, fontWeight: "800" }}>@{person?.username ?? "jugador"}</Text>
+          <Text style={{ color: colors.text.primary }}>{person?.full_name ?? "Nombre sin cargar"}</Text>
+          <Text style={{ color: colors.text.secondary }}>Nacimiento: {person?.birth_date?.split("-").reverse().join("/") ?? "Sin fecha"}</Text>
+          <Text style={{ color: colors.text.secondary }}>Registro: {new Date(item.created_at).toLocaleString("es-AR")}</Text>
+          <Pressable disabled={busy} onPress={() => void reviewMinor(item.user_id)}>
+            <Text style={{ color: colors.primary, fontWeight: "700" }}>Marcar aviso como revisado</Text>
+          </Pressable>
+        </View>;
+      })}
       <Text style={[styles.heading, { color: colors.text.primary }]}>Verificaciones de identidad ({identities.length})</Text>
       {identities.map((item) => <View key={item.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Text style={{ color: colors.text.primary, fontWeight: "800" }}>@{players.find((player) => player.id === item.user_id)?.username ?? "jugador"}</Text>
