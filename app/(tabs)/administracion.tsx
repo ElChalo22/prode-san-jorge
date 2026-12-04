@@ -36,6 +36,16 @@ type Payment = {
 };
 type CatalogMatch = { id: string; competition_id: string; competition: string; round: string;
   home: string; away: string; kickoff_at: string };
+const argentinaKickoff = new Intl.DateTimeFormat("es-AR", {
+  timeZone: "America/Argentina/Buenos_Aires",
+  weekday: "short",
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const normalizeMatchSearch = (value: string) =>
+  value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("es");
 type ReviewGame = { name: string; entry_fee: number; game_type: string };
 type ReviewPayment = { status: string; amount: number; payment_receipts: { file_url: string }[] };
 type ReviewItem = { entry_number: number; id: string; user_id: string; status: string; submitted_at: string | null;
@@ -79,6 +89,7 @@ export default function AdministracionScreen() {
   const [section, setSection] = useState<AdminSection>("resumen");
   const [catalog, setCatalog] = useState<CatalogMatch[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [showChosen, setShowChosen] = useState(false);
   const [expressName, setExpressName] = useState("");
   const [expressDescription, setExpressDescription] = useState("");
   const [expressFee, setExpressFee] = useState("");
@@ -202,6 +213,8 @@ export default function AdministracionScreen() {
     if (publishError) setError(publishError.message);
     else {
       setChosen([]);
+      setShowChosen(false);
+      setMatchQuery("");
       setExpressName("");
       setExpressDescription("");
       setExpressFee("");
@@ -348,9 +361,16 @@ export default function AdministracionScreen() {
   </View>;
 
   const matches = players.filter((player) => player.username?.toLowerCase().includes(query.trim().toLowerCase()));
-  const visibleMatches = catalog.filter((match) =>
-    `${match.home} ${match.away} ${match.competition} ${match.round}`.toLocaleLowerCase("es")
-      .includes(matchQuery.trim().toLocaleLowerCase("es")));
+  const matchTerms = normalizeMatchSearch(matchQuery.trim()).split(/\s+/).filter(Boolean);
+  const searchingMatches = matchTerms.length > 0;
+  const visibleMatches = catalog.filter((match) => {
+    const label = normalizeMatchSearch(`${match.home} ${match.away} ${match.competition} ${match.round}`);
+    return matchTerms.every((term) => label.includes(term));
+  });
+  const catalogById = new Map(catalog.map((match) => [match.id, match]));
+  const selectedMatches = chosen.map((id) => ({ id, match: catalogById.get(id) }))
+    .sort((a, b) => (a.match ? Date.parse(a.match.kickoff_at) : Infinity)
+      - (b.match ? Date.parse(b.match.kickoff_at) : Infinity));
   const rounds = new Map<string, { name: string; round: string; ids: string[] }>();
   for (const match of catalog) {
     const key = `${match.competition_id}:${match.round}`;
@@ -358,9 +378,10 @@ export default function AdministracionScreen() {
     group.ids.push(match.id);
     rounds.set(key, group);
   }
-  const groupQuery = matchQuery.trim().toLocaleLowerCase("es");
-  const visibleRounds = [...rounds.entries()].filter(([, group]) =>
-    !groupQuery || `${group.name} ${group.round}`.toLocaleLowerCase("es").includes(groupQuery));
+  const visibleRounds = [...rounds.entries()].filter(([, group]) => {
+    const label = normalizeMatchSearch(`${group.name} ${group.round}`);
+    return matchTerms.every((term) => label.includes(term));
+  });
 
   const renderDoubleLimit = (game: DoubleLimitGame) => {
     const value = doubleLimitDraft?.gameId === game.id ? doubleLimitDraft.value : String(game.double_chance_limit);
@@ -388,7 +409,32 @@ export default function AdministracionScreen() {
   const selectedArgentinaGame = games.find((game) => game.id === selectedGameId && game.game_type === "automatic");
   const canPublishExpress = !busy && chosen.length > 0 && !!expressName.trim() && !!expressFee.trim() && !!selectedAccountId && expressDoubleLimitValid;
 
+  const individualMatches = <>
+    <Text style={[styles.heading, { color: colors.text.primary }]}>Partidos individuales</Text>
+    {searchingMatches && visibleMatches.length === 0 && (
+      <Text style={{ color: colors.text.secondary }}>No encontramos partidos para esa búsqueda.</Text>
+    )}
+    {visibleMatches.slice(0, 80).map((match) => {
+      const selected = chosen.includes(match.id);
+      return <Pressable key={match.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
+        onPress={() => {
+          if (!selected && chosen.length >= 30) Alert.alert("Límite de partidos", "Un Prode Express admite hasta 30 partidos.");
+          else setChosen((current) => selected ? current.filter((id) => id !== match.id) : [...current, match.id]);
+        }}
+        style={[styles.card, styles.playerRow, { backgroundColor: colors.surface, borderColor: selected ? colors.primary : colors.border }]}>
+        <Ionicons name={selected ? "checkbox" : "square-outline"} color={colors.primary} size={23} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.text.secondary, fontSize: 12 }}>{match.competition} · {match.round} · {argentinaKickoff.format(new Date(match.kickoff_at))} ARG</Text>
+          <Text style={[styles.itemName, { color: colors.text.primary }]}>{match.home} vs. {match.away}</Text>
+        </View>
+        <Text style={{ color: colors.primary }}>{selected ? "Quitar" : "Agregar"}</Text>
+      </Pressable>;
+    })}
+    {visibleMatches.length > 80 && <Text style={{ color: colors.text.secondary }}>Mostrando 80 partidos. Usá el buscador para encontrar otro.</Text>}
+  </>;
+
   return <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}
+    keyboardShouldPersistTaps="handled"
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void load()} tintColor={colors.primary} />}>
     <AdminNavigation section={section} superadmin={role === "superadmin"}
       loading={busy} pendingPayments={reviewItems.length}
@@ -548,7 +594,8 @@ export default function AdministracionScreen() {
         <Ionicons name={selectedAccountId === account.id ? "radio-button-on" : "radio-button-off"} size={20} color={colors.primary} />
         <Text style={{ color: colors.text.primary, flex: 1, fontWeight: "700" }}>{account.label} · {account.alias ?? account.cbu}</Text>
       </Pressable>)}
-      <TextInput placeholder="Buscar equipo, partido o competencia" placeholderTextColor={colors.text.secondary}
+      <TextInput accessibilityLabel="Buscar partidos para agregar de a uno"
+        placeholder="Buscar por equipo, partido o competencia" placeholderTextColor={colors.text.secondary}
         value={matchQuery} onChangeText={setMatchQuery}
         style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
       <View style={styles.playerRow}>
@@ -559,8 +606,36 @@ export default function AdministracionScreen() {
       </View>
       {loadingCatalog ? <ActivityIndicator color={colors.primary} /> : null}
       {!loadingCatalog && catalog.length === 0 ? <Text style={{ color: colors.text.secondary }}>No hay partidos disponibles para los próximos 7 días.</Text> : null}
-      {catalog.length > 0 ? <>
-        <Text style={[styles.heading, { color: colors.text.primary }]}>Agregar fecha completa</Text>
+      <View style={styles.matchListHeader}>
+        <Text style={[styles.heading, styles.matchListTitle, { color: colors.text.primary }]}>Agregar fecha completa</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showChosen }}
+          onPress={() => setShowChosen((current) => !current)}
+          style={[styles.button, styles.chosenButton, { backgroundColor: colors.surface, borderColor: colors.primary }]}>
+          <Text style={{ color: colors.primary, fontWeight: "800" }}>
+            {showChosen ? "Ocultar partidos elegidos" : "Mostrar partidos elegidos"}
+          </Text>
+          <Ionicons name={showChosen ? "chevron-up" : "chevron-down"} size={17} color={colors.primary} />
+        </Pressable>
+      </View>
+      {showChosen && <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {selectedMatches.length === 0 && <Text style={{ color: colors.text.secondary }}>Todavía no elegiste partidos.</Text>}
+        {selectedMatches.map(({ id, match }) => <View key={id}
+          style={[styles.playerRow, styles.chosenMatch, { borderColor: colors.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.itemName, { color: colors.text.primary }]}>
+              {match ? `${match.home} vs. ${match.away}` : "Partido fuera del catálogo"}
+            </Text>
+            {match && <Text style={{ color: colors.text.secondary }}>{argentinaKickoff.format(new Date(match.kickoff_at))} ARG</Text>}
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={match ? `Quitar ${match.home} vs. ${match.away}` : "Quitar partido"}
+            onPress={() => setChosen((current) => current.filter((chosenId) => chosenId !== id))}
+            style={styles.removeMatch}>
+            <Text style={{ color: colors.danger, fontWeight: "800" }}>Quitar</Text>
+          </Pressable>
+        </View>)}
+      </View>}
+      {searchingMatches && individualMatches}
+      {catalog.length > 0 && (!searchingMatches || visibleRounds.length > 0) ? <>
         <Text style={{ color: colors.text.secondary }}>Incluye todos los partidos de esa competencia y fecha dentro de los próximos 7 días, aunque se jueguen en días distintos.</Text>
         {visibleRounds.slice(0, 40).map(([key, group]) => {
           const complete = group.ids.every((id) => chosen.includes(id));
@@ -579,22 +654,7 @@ export default function AdministracionScreen() {
         })}
         {visibleRounds.length > 40 ? <Text style={{ color: colors.text.secondary }}>Buscá una competencia para ver más fechas.</Text> : null}
       </> : null}
-      <Text style={[styles.heading, { color: colors.text.primary }]}>Partidos individuales</Text>
-      {visibleMatches.slice(0, 80).map((match) => {
-        const selected = chosen.includes(match.id);
-        return <Pressable key={match.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
-          onPress={() => {
-            if (!selected && chosen.length >= 30) Alert.alert("Límite de partidos", "Un Prode Express admite hasta 30 partidos.");
-            else setChosen((current) => selected ? current.filter((id) => id !== match.id) : [...current, match.id]);
-          }}
-          style={[styles.card, styles.playerRow, { backgroundColor: colors.surface, borderColor: selected ? colors.primary : colors.border }]}>
-          <Ionicons name={selected ? "checkbox" : "square-outline"} color={colors.primary} size={23} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.text.secondary, fontSize: 12 }}>{match.competition} · {match.round} · {new Date(match.kickoff_at).toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} ARG</Text>
-            <Text style={[styles.itemName, { color: colors.text.primary }]}>{match.home} vs. {match.away}</Text>
-          </View>
-        </Pressable>;
-      })}
+      {!searchingMatches && individualMatches}
       <Text style={[styles.itemName, { color: colors.text.primary }]}>Partidos con doble chance por jugada</Text>
       <TextInput accessibilityLabel="Límite de dobles del Express" keyboardType="number-pad" editable={!busy}
         value={expressDoubleLimit} onChangeText={setExpressDoubleLimit} placeholder={String(Math.min(2, chosen.length))}
@@ -603,7 +663,6 @@ export default function AdministracionScreen() {
       <Text style={{ color: expressDoubleLimitValid ? colors.text.secondary : colors.danger }}>
         Elegí de 0 a {chosen.length} según los partidos seleccionados. Con 0 se desactivan los dobles.
       </Text>
-      {visibleMatches.length > 80 ? <Text style={{ color: colors.text.secondary }}>Mostrando 80 partidos. Usá el buscador para encontrar otro.</Text> : null}
       <Pressable accessibilityRole="button" disabled={!canPublishExpress} onPress={() => void publishExpress()}
         style={[styles.button, { backgroundColor: colors.primary, opacity: canPublishExpress ? 1 : 0.5, alignItems: "center", marginTop: 16 }]}>
         <Text style={styles.buttonText}>Publicar Prode Express</Text>
@@ -730,6 +789,11 @@ const styles = StyleSheet.create({
   number: { fontSize: 28, fontWeight: "900" },
   itemName: { fontSize: 15, fontWeight: "700" },
   playerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  matchListHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, marginTop: 18 },
+  matchListTitle: { flexGrow: 1, marginTop: 0 },
+  chosenButton: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto", borderWidth: 1 },
+  chosenMatch: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 8 },
+  removeMatch: { paddingHorizontal: 8, paddingVertical: 8 },
   input: { borderWidth: 1, borderRadius: 12, padding: 14 },
   button: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10 },
   buttonText: { color: "#FFFFFF", fontWeight: "800" },
