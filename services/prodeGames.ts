@@ -88,6 +88,12 @@ export async function getAvailableProdeGames(): Promise<
   return games;
 }
 
+export async function getOpenProdeGames(): Promise<ProdeGameWithDetails[]> {
+  return (await getAvailableProdeGames()).filter(
+    (game) => game.status === "open" && Date.parse(game.closes_at) > Date.now(),
+  );
+}
+
 export async function getProdeGameById(
   gameId: string,
 ): Promise<ProdeGameWithDetails> {

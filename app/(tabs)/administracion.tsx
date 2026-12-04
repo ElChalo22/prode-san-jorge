@@ -1,3 +1,6 @@
+import AdminNavigation, { type AdminSection } from "../../components/admin/AdminNavigation";
+import RegisteredUsersPanel from "../../components/admin/RegisteredUsersPanel";
+import SponsoredEntriesPanel from "../../components/admin/SponsoredEntriesPanel";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
@@ -41,7 +44,7 @@ export default function AdministracionScreen() {
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
   const [selectedReview, setSelectedReview] = useState<string | null>(null);
   const [reviewPredictions, setReviewPredictions] = useState<ReviewPrediction[]>([]);
-  const [games, setGames] = useState<{ id: string; name: string; status: string; game_type: string; entry_fee: number; house_percentage: number; transfer_account_id: string | null }[]>([]);
+  const [games, setGames] = useState<{ id: string; name: string; status: string; game_type: string; entry_fee: number; house_percentage: number; currency: string; archived_at: string | null; closes_at: string; sponsored_entry_count: number; transfer_account_id: string | null }[]>([]);
   const [accounts, setAccounts] = useState<TransferAccount[]>([]);
   const [selectedGameId, setSelectedGameId] = useState("");
   const [selectedAccountId, setSelectedAccountId] = useState("");
@@ -55,7 +58,7 @@ export default function AdministracionScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [section, setSection] = useState<"resumen" | "pagos" | "prodes" | "argentina" | "express" | "solicitudes" | "cuentas" | "equipo">("resumen");
+  const [section, setSection] = useState<AdminSection>("resumen");
   const [catalog, setCatalog] = useState<CatalogMatch[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [expressName, setExpressName] = useState("");
@@ -74,8 +77,8 @@ export default function AdministracionScreen() {
         supabase.from("payments")
           .select("id, amount, currency, status, participations(user_id, prode_games(name))")
           .order("created_at", { ascending: false }).limit(100),
-        supabase.from("prode_games").select("id, name, status,game_type,entry_fee,house_percentage,transfer_account_id")
-          .order("created_at", { ascending: false }).limit(30),
+        supabase.from("prode_games").select("id, name, status,game_type,entry_fee,house_percentage,transfer_account_id,currency,archived_at,closes_at,sponsored_entry_count")
+          .is("archived_at", null).order("created_at", { ascending: false }).limit(30),
         supabase.from("profiles").select("id, username, role")
           .order("created_at", { ascending: false }).limit(500),
         supabase.from("participations")
@@ -96,7 +99,7 @@ export default function AdministracionScreen() {
       if (accountResult.error) throw accountResult.error;
       setIdentities(identityResult.data ?? []);
       setFeedback(feedbackResult.data ?? []);
-      setRewardClaims((rewardResult.data ?? []) as RewardClaim[]);
+      setRewardClaims((rewardResult.data ?? []).map((claim) => ({ ...claim, team: one(claim.team) })));
       setPayments((paymentResult.data ?? []) as Payment[]);
       setGames(gameResult.data ?? []);
       setAccounts(accountResult.data ?? []);
@@ -296,24 +299,31 @@ export default function AdministracionScreen() {
 
   return <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void load()} tintColor={colors.primary} />}>
-    <View style={styles.header}>
-      <View style={[styles.headerIcon, { backgroundColor: colors.primary }]}><Ionicons name="shield-checkmark-outline" size={25} color="#FFFFFF" /></View>
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.title, { color: colors.text.primary }]}>Administración</Text>
-        <Text style={{ color: colors.text.secondary }}>Prode San Jorge · {role === "superadmin" ? "Superadmin" : "Admin"}</Text>
-      </View>
-    </View>
-    {error ? <Text style={{ color: colors.danger }}>{error}</Text> : null}
+    <AdminNavigation section={section} superadmin={role === "superadmin"}
+      loading={busy} pendingPayments={reviewItems.length}
+      pendingRequests={identities.length + feedback.length + rewardClaims.length}
+      openGames={games.filter((game) => game.status === "open" && !game.archived_at).length}
+      onSelect={(item) => { setSection(item); if (item === "express" && !catalog.length) void loadCatalog(); }} />
+    {error ? <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.danger }]}>
+      <Text style={{ color: colors.danger }}>{error}</Text>
+    </View> : null}
 
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sections}>
-      {(["resumen", "pagos", "prodes", "argentina", "express", "solicitudes", "cuentas", ...(role === "superadmin" ? ["equipo"] : [])] as typeof section[]).map((item) =>
-        <Pressable key={item} onPress={() => { setSection(item); if (item === "express" && !catalog.length) void loadCatalog(); }} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
-          style={[styles.section, { backgroundColor: section === item ? colors.primary : colors.surface, borderColor: colors.border }]}>
-          <Text style={{ color: section === item ? "#FFFFFF" : colors.text.primary, fontWeight: "700" }}>
-            {item === "resumen" ? "Resumen" : item === "pagos" ? "Revisión" : item === "prodes" ? "Prodes" : item === "argentina" ? "Liga Argentina" : item === "express" ? "Crear Express" : item === "solicitudes" ? "Solicitudes" : item === "cuentas" ? "Cuentas" : "Equipo"}
-          </Text>
-        </Pressable>)}
-    </ScrollView>
+    {section === "automaticos" && <SponsoredEntriesPanel games={games} onSaved={load} />}
+    {section === "usuarios" && <RegisteredUsersPanel />}
+    {section === "presenciales" ? <>
+      <Text style={[styles.heading, { color: colors.text.primary }]}>Jugadores presenciales</Text>
+      <Text style={{ color: colors.text.secondary }}>Cargá pronósticos en papel y pagos en efectivo. Al guardar, la jugada se aprueba automáticamente.</Text>
+      <Pressable onPress={() => router.push({ pathname: "/offline", params: { mode: "new" } })}
+        style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.itemName, { color: colors.text.primary }]}>Agregar nuevo participante →</Text>
+        <Text style={{ color: colors.text.secondary }}>Guardá el apodo una vez y cargá su pronóstico.</Text>
+      </Pressable>
+      <Pressable onPress={() => router.push({ pathname: "/offline", params: { mode: "existing" } })}
+        style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Text style={[styles.itemName, { color: colors.text.primary }]}>Agregar pronóstico a jugador →</Text>
+        <Text style={{ color: colors.text.secondary }}>Elegí un perfil guardado para una nueva fecha.</Text>
+      </Pressable>
+    </> : null}
 
     {section === "resumen" ? <>
     <View style={styles.stats}>
@@ -341,6 +351,12 @@ export default function AdministracionScreen() {
         <Text style={[styles.itemName, { color: colors.text.primary }]}>{game.name}</Text>
         <Text style={{ color: colors.text.secondary }}>Estado: {game.status === "open" ? "Abierto" : game.status === "closed" ? "Cerrado" : game.status}</Text>
         <Text style={{ color: colors.text.secondary }}>Entrada ARS {game.entry_fee} · casa {game.house_percentage ?? 25}%</Text>
+        <Pressable
+          onPress={() => router.push({ pathname: "/(tabs)/pronosticos", params: { gameId: game.id } })}
+          style={[styles.button, { backgroundColor: colors.primary, alignSelf: "flex-start" }]}
+        >
+          <Text style={styles.buttonText}>Ver jugadas y pronósticos</Text>
+        </Pressable>
         {["closed", "finished"].includes(game.status) && <Pressable disabled={busy} onPress={() => void settleGame(game.id, game.name)} style={[styles.button, { backgroundColor: colors.primary, alignSelf: "flex-start" }]}>
           <Text style={styles.buttonText}>Calcular y avisar ganadores</Text>
         </Pressable>}
@@ -571,11 +587,6 @@ export default function AdministracionScreen() {
 const styles = StyleSheet.create({
   content: { paddingTop: 58, paddingHorizontal: 20, paddingBottom: 120, gap: 12 },
   center: { flex: 1, justifyContent: "center", alignItems: "center", gap: 16, padding: 24 },
-  header: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 8 },
-  headerIcon: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center" },
-  title: { fontSize: 28, fontWeight: "900" },
-  sections: { gap: 8, paddingVertical: 4 },
-  section: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10 },
   heading: { fontSize: 21, fontWeight: "800", marginTop: 20 },
   stats: { flexDirection: "row", gap: 10, marginTop: 16 },
   card: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 5 },

@@ -85,8 +85,12 @@ export default function PronosticosScreen() {
     username: string; hits: number; total_matches: number; is_friend: boolean }[]>([]);
   const [selectedPlayer, setSelectedPlayer] = useState<string | null>(null);
   const [viewerId, setViewerId] = useState<string | null>(null);
-  const [confirmedPicks, setConfirmedPicks] = useState<{ participation_id: string; username: string; match_id: string;
-    prediction: string; secondary_prediction: string | null }[]>([]);
+  const [playerPicks, setPlayerPicks] = useState<{
+    gameId: string;
+    participationId: string;
+    picks: Map<string, { prediction: string; secondary_prediction: string | null }>;
+    error: boolean;
+  } | null>(null);
   const [freeEntry, setFreeEntry] = useState(false);
   const [redeeming, setRedeeming] = useState(false);
   const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
@@ -95,49 +99,56 @@ export default function PronosticosScreen() {
   const canViewCommunity = role === "admin" || role === "superadmin" || hasConfirmedParticipation;
 
   const loadCommunity = useCallback(async (selectedGameId: string) => {
-    const [picksResult, playersResult, summaryResult, authResult] = await Promise.all([
+    const [playersResult, summaryResult, authResult] = await Promise.all([
       (async () => {
-        const pageSize = 1000;
-        const allPicks: {
-          participation_id: string;
-          username: string;
-          match_id: string;
-          prediction: string;
-          secondary_prediction: string | null;
-        }[] = [];
-
+        const pageSize = 500;
+        const players: typeof confirmedPlayers = [];
         for (let offset = 0; ; offset += pageSize) {
-          const result = await supabase
-            .rpc("game_confirmed_picks", { target_game_id: selectedGameId })
+          const { data, error } = await supabase
+            .rpc("game_confirmed_players", { target_game_id: selectedGameId })
+            .order("participation_id")
             .range(offset, offset + pageSize - 1);
-
-          if (result.error) {
-            return { data: null, error: result.error };
-          }
-
-          const page = result.data ?? [];
-          allPicks.push(...page);
-
-          if (page.length < pageSize) {
-            return { data: allPicks, error: null };
-          }
+          if (error) return { data: null, error };
+          const page = data ?? [];
+          players.push(...page);
+          if (page.length < pageSize) return { data: players, error: null };
         }
       })(),
-      supabase.rpc("game_confirmed_players", { target_game_id: selectedGameId }),
       supabase.rpc("game_public_summary", { target_game_id: selectedGameId }),
       supabase.auth.getUser(),
     ]);
-    if (picksResult.error || playersResult.error || summaryResult.error) {
-      console.error("Error cargando el pozo o pronósticos confirmados:", picksResult.error ?? playersResult.error ?? summaryResult.error);
-      return;
+    if (playersResult.error || summaryResult.error) {
+      console.error("Error cargando el pozo o los jugadores:", playersResult.error ?? summaryResult.error);
     }
-    setConfirmedPicks(picksResult.data ?? []);
-    setConfirmedPlayers(playersResult.data ?? []);
+    if (playersResult.data) setConfirmedPlayers(playersResult.data);
     setViewerId(authResult.data.user?.id ?? null);
-    setSummary({ players: Number(summaryResult.data?.[0]?.players ?? 0),
+    if (!summaryResult.error) setSummary({ players: Number(summaryResult.data?.[0]?.players ?? 0),
       jackpot: Number(summaryResult.data?.[0]?.jackpot ?? 0) });
   }, []);
 
+
+  useEffect(() => {
+    if (!gameId || !selectedPlayer || !canViewCommunity) return;
+
+    let active = true;
+    void (async () => {
+      const { data, error } = await supabase
+        .rpc("game_confirmed_picks", { target_game_id: gameId })
+        .eq("participation_id", selectedPlayer)
+        .select("match_id,prediction,secondary_prediction");
+      if (!active) return;
+      setPlayerPicks({
+        gameId,
+        participationId: selectedPlayer,
+        picks: new Map((Array.isArray(data) ? data : []).map((pick) => [pick.match_id, pick])),
+        error: Boolean(error),
+      });
+    })();
+    return () => { active = false; };
+  }, [canViewCommunity, gameId, selectedPlayer]);
+
+  const selectedPicks = playerPicks?.gameId === gameId &&
+    playerPicks?.participationId === selectedPlayer ? playerPicks : null;
 
   const loadPayment = useCallback(async (selectedGameId: string) => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -890,10 +901,13 @@ export default function PronosticosScreen() {
 
                 return <View key={player.participation_id} style={styles.playerCard}>
                   <Pressable
-                    onPress={() => setSelectedPlayer((current) => current === player.participation_id ? null : player.participation_id)}
+                    onPress={() => {
+                      setPlayerPicks(null);
+                      setSelectedPlayer((current) => current === player.participation_id ? null : player.participation_id);
+                    }}
                     style={styles.playerHeader}
                   >
-                    <View pointerEvents="none" style={[styles.playerScoreFill, { width: String(scorePercent) + "%" }]} />
+                    <View pointerEvents="none" style={[styles.playerScoreFill, { width: `${scorePercent}%` }]} />
                     <View style={styles.playerIdentity}>
                       <Text style={styles.playerRank}>{position}</Text>
                       <View style={styles.playerTextBlock}>
@@ -923,10 +937,10 @@ export default function PronosticosScreen() {
 
                   {selectedPlayer === player.participation_id && (
                     <View style={styles.playerPicks}>
-                      {partidos.map((match) => {
-                        const pick = confirmedPicks.find((item) =>
-                          item.participation_id === player.participation_id && item.match_id === match.id,
-                        );
+                      {!selectedPicks ? <ActivityIndicator /> : selectedPicks.error ? (
+                        <Text style={styles.progressMessage}>No pudimos cargar esta jugada. Cerrala y volvé a abrirla para reintentar.</Text>
+                      ) : partidos.map((match) => {
+                        const pick = selectedPicks.picks.get(match.id);
                         const outcomes = [pick?.prediction, pick?.secondary_prediction].filter(
                           (outcome): outcome is string => Boolean(outcome),
                         );
