@@ -79,8 +79,6 @@ export default function AdministracionScreen() {
   const [section, setSection] = useState<AdminSection>("resumen");
   const [catalog, setCatalog] = useState<CatalogMatch[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
-  const [kickoffDrafts, setKickoffDrafts] = useState<Record<string, string>>({});
-  const [confirmedSchedule, setConfirmedSchedule] = useState<string | null>(null);
   const [expressName, setExpressName] = useState("");
   const [expressDescription, setExpressDescription] = useState("");
   const [expressFee, setExpressFee] = useState("");
@@ -173,30 +171,9 @@ export default function AdministracionScreen() {
     setLoadingCatalog(false);
   };
 
-  const schedule = catalog.filter((match) => chosen.includes(match.id)).map((match) => {
-    const toArgentina = (timestamp: number) =>
-      new Date(timestamp - 3 * 60 * 60 * 1000).toISOString().slice(0, 16).replace("T", " ");
-    const value = kickoffDrafts[match.id] ?? toArgentina(Date.parse(match.kickoff_at));
-    const timestamp = Date.parse(value.replace(" ", "T") + ":00-03:00");
-    const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value) && Number.isFinite(timestamp)
-      && toArgentina(timestamp) === value ? new Date(timestamp).toISOString() : null;
-    return { match, value, iso };
-  });
-  const scheduleKey = JSON.stringify(schedule.map(({ match, value }) => [match.id, value]));
-  const scheduleValid = schedule.length === chosen.length && schedule.length > 0
-    && schedule.every(({ iso }) => iso !== null && Date.parse(iso) > Date.now() + 5 * 60 * 1000);
-  const expectedClose = scheduleValid
-    ? new Date(Math.min(...schedule.map(({ iso }) => Date.parse(iso!))) - 5 * 60 * 1000)
-    : null;
-  const scheduleConfirmed = scheduleValid && scheduleKey === confirmedSchedule;
-
   const selectedExpressDoubleLimit = expressDoubleLimit.trim() === "" ? Math.min(2, chosen.length) : parseDoubleLimit(expressDoubleLimit);
   const expressDoubleLimitValid = selectedExpressDoubleLimit !== null && selectedExpressDoubleLimit <= chosen.length;
   const publishExpress = async () => {
-    if (!scheduleConfirmed) {
-      setError("Revisá y confirmá los horarios antes de publicar.");
-      return;
-    }
     if (selectedExpressDoubleLimit === null || selectedExpressDoubleLimit > chosen.length) {
       setError("Elegí un límite de dobles entre cero y la cantidad de partidos.");
       return;
@@ -210,8 +187,7 @@ export default function AdministracionScreen() {
     setBusy(true);
     setError(null);
     const { data: prepared, error: prepareError } = await supabase.functions.invoke("express-catalog", {
-      body: { action: "prepare", provider_ids: chosen,
-        confirmed_kickoffs: Object.fromEntries(schedule.map(({ match, iso }) => [match.id, iso])) },
+      body: { action: "prepare", provider_ids: chosen },
     });
     if (prepareError || prepared?.error || prepared?.match_ids?.length !== chosen.length) {
       setError(prepared?.error ?? prepareError?.message ?? "No se pudieron verificar los partidos elegidos.");
@@ -226,8 +202,6 @@ export default function AdministracionScreen() {
     if (publishError) setError(publishError.message);
     else {
       setChosen([]);
-      setKickoffDrafts({});
-      setConfirmedSchedule(null);
       setExpressName("");
       setExpressDescription("");
       setExpressFee("");
@@ -412,7 +386,7 @@ export default function AdministracionScreen() {
     </View>;
   };
   const selectedArgentinaGame = games.find((game) => game.id === selectedGameId && game.game_type === "automatic");
-  const canPublishExpress = !busy && chosen.length > 0 && !!expressName.trim() && !!expressFee.trim() && !!selectedAccountId && expressDoubleLimitValid && scheduleConfirmed;
+  const canPublishExpress = !busy && chosen.length > 0 && !!expressName.trim() && !!expressFee.trim() && !!selectedAccountId && expressDoubleLimitValid;
 
   return <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}
     refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void load()} tintColor={colors.primary} />}>
@@ -555,7 +529,7 @@ export default function AdministracionScreen() {
 
     {section === "express" ? <>
       <Text style={[styles.heading, { color: colors.text.primary }]}>Nuevo Prode Express</Text>
-      <Text style={{ color: colors.text.secondary }}>Elegí partidos, la cuenta de cobro, el precio y la comisión de esta fecha. Cierra 5 minutos antes del primer partido.</Text>
+      <Text style={{ color: colors.text.secondary }}>Elegí partidos, la cuenta de cobro, el precio y la comisión de esta fecha. El cierre se calcula automáticamente 5 minutos antes del primer partido. Los horarios se muestran en hora argentina.</Text>
       <TextInput placeholder="Nombre, por ejemplo: Express del miércoles" placeholderTextColor={colors.text.secondary}
         value={expressName} onChangeText={setExpressName} maxLength={80}
         style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
@@ -630,31 +604,6 @@ export default function AdministracionScreen() {
         Elegí de 0 a {chosen.length} según los partidos seleccionados. Con 0 se desactivan los dobles.
       </Text>
       {visibleMatches.length > 80 ? <Text style={{ color: colors.text.secondary }}>Mostrando 80 partidos. Usá el buscador para encontrar otro.</Text> : null}
-      {schedule.length > 0 && <View style={{ gap: 8, marginTop: 16 }}>
-        <Text style={[styles.itemName, { color: colors.text.primary }]}>Revisá los horarios en hora argentina</Text>
-        <Text style={{ color: colors.text.secondary }}>Comparalos con el fixture oficial y corregí cualquier diferencia.</Text>
-        {schedule.map(({ match, value }) => <View key={match.id}>
-          <Text style={{ color: colors.text.primary }}>{match.home} vs. {match.away}</Text>
-          <TextInput accessibilityLabel={`Horario de ${match.home} vs. ${match.away}`}
-            value={value} placeholder="AAAA-MM-DD HH:mm" maxLength={16} editable={!busy}
-            onChangeText={(next) => {
-              setKickoffDrafts((drafts) => ({ ...drafts, [match.id]: next }));
-              setConfirmedSchedule(null);
-            }}
-            style={[styles.input, { backgroundColor: colors.surface, color: colors.text.primary, borderColor: colors.border }]} />
-        </View>)}
-        <Text style={{ color: expectedClose ? colors.text.primary : colors.danger }}>
-          {expectedClose ? `Cierre: ${expectedClose.toLocaleString("es-AR", {
-            timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
-          })} (Argentina)` : "Ingresá horarios futuros con el formato AAAA-MM-DD HH:mm."}
-        </Text>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: scheduleConfirmed, disabled: !scheduleValid || busy }}
-          disabled={!scheduleValid || busy} onPress={() => setConfirmedSchedule(scheduleConfirmed ? null : scheduleKey)}
-          style={styles.playerRow}>
-          <Ionicons name={scheduleConfirmed ? "checkbox" : "square-outline"} color={colors.primary} size={23} />
-          <Text style={{ color: colors.text.primary }}>Confirmo los horarios y el cierre</Text>
-        </Pressable>
-      </View>}
       <Pressable accessibilityRole="button" disabled={!canPublishExpress} onPress={() => void publishExpress()}
         style={[styles.button, { backgroundColor: colors.primary, opacity: canPublishExpress ? 1 : 0.5, alignItems: "center", marginTop: 16 }]}>
         <Text style={styles.buttonText}>Publicar Prode Express</Text>
