@@ -1,4 +1,5 @@
 import { Button } from "@/components";
+import Prode22Logo from "@/components/Prode22Logo";
 import { supabase } from "@/lib/supabase";
 import { router } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -274,17 +275,7 @@ export default function WelcomeScreen() {
           },
         ]}
       >
-        <Text style={styles.logoMain}>PRODE</Text>
-
-        <Text style={styles.logoSecondary}>SAN JORGE</Text>
-
-        <View style={styles.logoDivider}>
-          <View style={styles.line} />
-
-          <Text style={styles.ball}>⚽</Text>
-
-          <View style={styles.line} />
-        </View>
+        <Prode22Logo />
 
         <Text style={styles.subtitle}>
           El fútbol se vive mejor cuando todos juegan.
@@ -344,40 +335,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
     alignItems: "center",
     zIndex: 2,
-  },
-
-  logoMain: {
-    color: "#FFFFFF",
-    fontSize: 54,
-    fontWeight: "900",
-    fontStyle: "italic",
-    letterSpacing: -2,
-  },
-
-  logoSecondary: {
-    color: "#FFFFFF",
-    fontSize: 29,
-    fontWeight: "900",
-    fontStyle: "italic",
-    letterSpacing: 1,
-    marginTop: -7,
-  },
-
-  logoDivider: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 16,
-  },
-
-  line: {
-    width: 72,
-    height: 1,
-    backgroundColor: "#FFFFFF",
-  },
-
-  ball: {
-    fontSize: 24,
-    marginHorizontal: 12,
   },
 
   subtitle: {

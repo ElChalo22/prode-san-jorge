@@ -56,9 +56,9 @@ export default function WinnerScreen() {
       if (imageUri && await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(imageUri, { mimeType: "image/png", UTI: "public.png", dialogTitle: "Compartir mi victoria" });
       } else {
-        await Share.share({ message: `🏆 ¡GANÉ EN PRODE SAN JORGE! 🏆\n@${username}\n${notice.message}\nPremio: ARS ${Number(notice.prize_amount ?? 0).toLocaleString("es-AR")}` });
+        await Share.share({ message: `🏆 ¡GANÉ EN PRODE22! 🏆\n@${username}\n${notice.message}\nPremio: ARS ${Number(notice.prize_amount ?? 0).toLocaleString("es-AR")}` });
       }
-    } catch { Share.share({ message: `🏆 ¡GANÉ EN PRODE SAN JORGE! 🏆\n@${username}\n${notice.message}\nPremio: ARS ${Number(notice.prize_amount ?? 0).toLocaleString("es-AR")}` }); }
+    } catch { Share.share({ message: `🏆 ¡GANÉ EN PRODE22! 🏆\n@${username}\n${notice.message}\nPremio: ARS ${Number(notice.prize_amount ?? 0).toLocaleString("es-AR")}` }); }
     finally { setSharing(false); }
   };
 
@@ -71,7 +71,7 @@ export default function WinnerScreen() {
     {loading ? <ActivityIndicator size="large" color={colors.primary} /> : notice ? <>
       <ViewShot ref={cardRef} options={{ format: "png", quality: 1 }} style={{ width: "100%", alignItems: "center" }}>
       <View style={styles.content}>
-      <Text style={styles.eyebrow}>PRODE SAN JORGE PRESENTA</Text>
+      <Text style={styles.eyebrow}>PRODE22 PRESENTA</Text>
       <Text style={styles.trophy}>🏆</Text>
       <Text style={styles.title}>¡CAMPEÓN!</Text>
       <Text style={styles.player}>@{username}</Text>

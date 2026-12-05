@@ -716,7 +716,7 @@ export default function PronosticosScreen() {
           <View style={styles.headerContent}>
             <Text style={styles.fecha}>
               {game.prode_group.name?.toUpperCase() ??
-                "PRODE SAN JORGE"}
+                "PRODE22"}
             </Text>
 
             <Text style={styles.title}>

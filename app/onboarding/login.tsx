@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import Prode22Logo from "@/components/Prode22Logo";
 import { useAppAppearance } from "../../lib/appearance";
 import { lightColors } from "../../theme/colors";
 import { router } from "expo-router";
@@ -73,7 +74,7 @@ export default function LoginScreen() {
     <KeyboardAvoidingView style={[styles.container, !isDark && { backgroundColor: lightColors.background }]} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <Text style={styles.logo}>⚽</Text>
+          <Prode22Logo isDark={isDark} />
           <Text style={[styles.title, !isDark && { color: lightColors.text.primary }]}>{creatingAccount ? "Creá tu cuenta" : "Bienvenido"}</Text>
           <Text style={[styles.subtitle, !isDark && { color: lightColors.text.secondary }]}>Entrá con tu correo para guardar pronósticos y seguir tus aciertos.</Text>
         </View>
@@ -112,7 +113,7 @@ export default function LoginScreen() {
             </Text>
           </Pressable>
         </View>
-        <Text style={[styles.footer, !isDark && { color: lightColors.text.secondary }]}>Prode San Jorge · Acceso con correo y contraseña</Text>
+        <Text style={[styles.footer, !isDark && { color: lightColors.text.secondary }]}>prode22 · Acceso con correo y contraseña</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -122,7 +123,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#080A0D" },
   content: { flexGrow: 1, justifyContent: "space-between", paddingHorizontal: 28, paddingTop: 90, paddingBottom: 40 },
   header: { alignItems: "center" },
-  logo: { fontSize: 72 },
   title: { marginTop: 24, color: "#FFFFFF", fontSize: 34, fontWeight: "900" },
   subtitle: { marginTop: 12, color: "#B6BBC2", fontSize: 16, textAlign: "center", lineHeight: 24, maxWidth: 300 },
   form: { gap: 14, marginTop: 35 },
