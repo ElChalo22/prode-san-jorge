@@ -2,6 +2,7 @@ import AdminNavigation, { type AdminSection } from "../../components/admin/Admin
 import SponsoredEntriesPanel from "../../components/admin/SponsoredEntriesPanel";
 import RegisteredUsersPanel from "../../components/admin/RegisteredUsersPanel";
 import EmailAutomationPanel from "../../components/admin/EmailAutomationPanel";
+import DeleteUserPlaysPanel from "../../components/admin/DeleteUserPlaysPanel";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
@@ -448,6 +449,7 @@ export default function AdministracionScreen() {
     {section === "correos" && <EmailAutomationPanel />}
     {section === "automaticos" && <SponsoredEntriesPanel games={games} onSaved={load} />}
     {section === "usuarios" && <RegisteredUsersPanel />}
+    {section === "eliminar-jugadas" && <DeleteUserPlaysPanel />}
     {section === "presenciales" ? <>
       <Text style={[styles.heading, { color: colors.text.primary }]}>Jugadores presenciales</Text>
       <Text style={{ color: colors.text.secondary }}>Cargá pronósticos en papel y pagos en efectivo. Al guardar, la jugada se aprueba automáticamente.</Text>

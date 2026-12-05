@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAppAppearance } from "../../lib/appearance";
 import { darkColors, lightColors } from "../../theme/colors";
 
-export type AdminSection = "resumen" | "pagos" | "prodes" | "argentina" | "express" | "solicitudes" | "cuentas" | "presenciales" | "automaticos" | "equipo" | "correos" | "usuarios";
+export type AdminSection = "resumen" | "pagos" | "prodes" | "argentina" | "express" | "solicitudes" | "cuentas" | "presenciales" | "automaticos" | "equipo" | "correos" | "usuarios" | "eliminar-jugadas";
 type MenuItem = { id: AdminSection; label: string; description: string; icon: keyof typeof Ionicons.glyphMap };
 const groups: { title: string; items: MenuItem[] }[] = [
   { title: "EL JUEGO", items: [
@@ -19,6 +19,7 @@ const groups: { title: string; items: MenuItem[] }[] = [
     { id: "pagos", label: "Revisar jugadas", description: "Comprobantes y aprobaciones", icon: "receipt-outline" },
     { id: "solicitudes", label: "Solicitudes", description: "Verificaciones y consultas", icon: "chatbubbles-outline" },
     { id: "usuarios", label: "Usuarios", description: "Cuentas registradas y participación", icon: "person-circle-outline" },
+    { id: "eliminar-jugadas", label: "Eliminar jugadas", description: "Retirá jugadas de usuarios", icon: "trash-outline" },
     { id: "presenciales", label: "Presenciales", description: "Jugadores y jugadas en papel", icon: "people-outline" },
     { id: "cuentas", label: "Cuentas de cobro", description: "Datos para transferencias", icon: "wallet-outline" },
   ] },
