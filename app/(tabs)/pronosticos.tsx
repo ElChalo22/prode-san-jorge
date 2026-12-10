@@ -38,6 +38,11 @@ const esPronosticoDoble = (
   return prediction === "1X" || prediction === "X2";
 };
 
+const isAutomaticAccount = (username: string) => {
+  const normalizedUsername = username.trim().replace(/^@/, "").toLocaleLowerCase("es-AR");
+  return normalizedUsername === "cuenta automatica" || normalizedUsername === "cuenta automática";
+};
+
 export default function PronosticosScreen() {
   const { isDark } = useAppAppearance();
   const { role } = useStaffRole();
@@ -165,7 +170,11 @@ export default function PronosticosScreen() {
     let previousHits: number | null = null;
     let position = 0;
 
-    return [...confirmedPlayers].sort((a, b) =>
+    const playersForRanking = game?.status === "finished"
+      ? confirmedPlayers.filter((player) => !isAutomaticAccount(player.username))
+      : confirmedPlayers;
+
+    return [...playersForRanking].sort((a, b) =>
       (b.hits ?? 0) - (a.hits ?? 0) ||
       Number(b.user_id === viewerId) - Number(a.user_id === viewerId) ||
       Number(b.is_friend) - Number(a.is_friend) ||
@@ -180,8 +189,7 @@ export default function PronosticosScreen() {
       entriesByPlayer.set(player.user_id, entryNumber);
       return { player, position, entryNumber };
     });
-  }, [communityGameId, confirmedPlayers, gameId, viewerId]);
-
+  }, [communityGameId, confirmedPlayers, game?.status, gameId, viewerId]);
   useEffect(() => {
     setVisiblePlayerCount(50);
     setSelectedPlayer(null);
@@ -912,7 +920,7 @@ export default function PronosticosScreen() {
         </View>
 
         <View style={styles.progressCard}>
-          <Text style={styles.progressTitle}>{role ? "Jugadores y pronósticos" : `Jugadores confirmados (${summary.players})`}{role ? ` (${rankedPlayers.length})` : ""}</Text>
+          <Text style={styles.progressTitle}>{role ? "Jugadores y pronósticos" : `Jugadores confirmados (${canViewCommunity ? rankedPlayers.length : summary.players})`}{role ? ` (${rankedPlayers.length})` : ""}</Text>
           {!canViewCommunity ? <Text style={styles.progressMessage}>Podrás ver a los jugadores y sus pronósticos cuando aprueben tu participación.</Text> :
             rankedPlayers.length === 0 ? <Text style={styles.progressMessage}>Todavía no hay jugadores confirmados.</Text> :
             <>
